@@ -1,0 +1,3707 @@
+Styling App — Build Document
+Dec 1, 2026 · Eta
+Product overview
+An AI personal stylist app. It learns the user's skin tone, body shape and wardrobe, then
+gives a ready outfit + jewellery look every morning and for any occasion (office, event,
+travel, gym).
+Problem. People own full wardrobes but still lose time deciding what to wear, which
+colours suit them and which jewellery matches. The result is often still not right.
+Core loop. Scan face once → get colour palette + jewellery metals → set body shape and
+dress codes → receive Today's Look each morning → upload what you actually wore →
+wardrobe grows → weekly style report.
+Feature 	StyleMuse Basic
+(free)
+Pro ($4.99/month or
+$39.99/year)
+Camera skin-tone scan, colour palette,
+metal match
+Yes 	Yes
+Body shape, dress code, style
+personality (Style DNA)
+Yes 	Yes
+Digital wardrobe (apparel, bags &
+shoes)
+Basic management Advanced analytics and
+combos
+Daily outfit upload + AI tagging + photo
+journal
+Yes 	Yes
+Daily outfit suggestions (Today's Look,
+alternate, occasion)
+3 per day 	Unlimited
+Smart Buy shopping recommendations
+(wardrobe gaps, shop, wishlist, price
+drops)
+No 	Yes
+Weekly summary of style patterns +
+personalised insights
+Limited 	Full
+Priority personal style support 	No 	Yes
+Page 1 of 89
+
+-- 1 of 89 --
+
+App name in the designs: StyleMuse. Plan names, limits and prices above are taken from
+the Account & Subscription screen in Figma.
+Tech stack and tool split
+Build it as one cross-platform app (iOS + Android) in React Native with Expo and
+TypeScript, on a Supabase backend. Both Claude Code and Cursor are strongest in
+TypeScript, and Expo removes most native setup work for a solo developer.
+Layer 	Choice 	Why
+App 	Expo (SDK latest) + Expo Router +
+TypeScript
+File-based screens map 1:1 to
+Figma frames
+Styling 	NativeWind (Tailwind) or
+StyleSheet + a theme.ts token file
+Tokens copied from Figma
+variables
+State / data 	Zustand (local UI state) + TanStack
+Query (server data)
+Simple, well known by both AI
+tools
+Auth 	Supabase Auth: email + password,
+email OTP, Google, Apple
+Matches Sign Up, Login, OTP and
+reset screens
+Database + files 	Supabase Postgres + Storage
+(outfit and item photos)
+Row-level security per user
+Server logic 	Supabase Edge Functions
+(TypeScript)
+Hides AI and API keys from the
+app
+AI vision 	A vision LLM (Claude, GPT-4o or
+Gemini) called from Edge
+Functions
+Skin tone, outfit tagging, look
+generation, insights
+Background
+removal
+remove.bg API or a self-hosted
+rembg service
+Clean item cut-outs for the
+wardrobe grid
+Camera 	expo-camera + expo-image-picker
++ expo-image-manipulator
+Face scan, outfit capture, gallery
+upload
+Weather 	OpenWeather API (by city from
+onboarding)
+Weather card and weather-based
+looks
+Push 	Expo Notifications + a scheduled
+Edge Function (cron)
+7 AM Daily Look, streaks, weekly
+recap
+Page 2 of 89
+
+-- 2 of 89 --
+
+Which tool builds what
+Use Claude Code for work that spans many files or needs running commands. Use Cursor
+for screen-by-screen UI where you look at the Figma frame and the simulator side by side.
+Layer 	Choice 	Why
+Payments 	RevenueCat (App Store + Play
+billing)
+Monthly / yearly Pro plans,
+entitlement checks
+Shopping 	Google Shopping via SerpApi, or
+affiliate feeds later
+Shop This Item price list, price-
+drop alerts
+Analytics /
+errors
+PostHog + Sentry 	Funnel and crash tracking
+Work 	Tool 	Reason
+Project scaffold, folder
+structure, dependencies, env
+setup
+Claude Code 	Runs terminal commands,
+creates many files at once
+Database schema, migrations,
+RLS policies, seed data
+Claude Code 	Multi-file SQL + runs
+supabase CLI
+Edge Functions and all AI
+prompts / pipelines
+Claude Code 	Backend logic, testing with
+curl, deploys
+Auth wiring, RevenueCat,
+push notifications, cron jobs
+Claude Code 	Native config + backend in
+one pass
+Design tokens and shared
+component library
+Claude Code first, then
+polish in Cursor
+Generate from Figma
+variables, then fine-tune
+visuals
+Each screen's UI layout from
+Figma
+Cursor 	Figma MCP / Dev Mode +
+live preview, quick visual
+iteration
+Animations, spacing, pixel
+polish, copy tweaks
+Cursor 	Small inline edits with
+Cmd+K
+Page 3 of 89
+
+-- 3 of 89 --
+
+Keep one CLAUDE.md and one .cursor/rules file in the repo with the same rules (stack,
+folder layout, token names), so both tools write code the same way. Paste this document
+into the repo as docs/BUILD.md and point both tools to it.
+Work 	Tool 	Reason
+Connecting a finished screen
+to data (hooks, queries)
+Cursor for one screen,
+Claude Code for a whole
+flow
+Size of the change decides
+Bug fixing across files,
+refactors, tests
+Claude Code 	Reads the repo, runs tests,
+fixes
+App Store / Play builds (EAS),
+release checklist
+Claude Code 	Runs eas build and eas
+submit
+Page 4 of 89
+
+-- 4 of 89 --
+
+Foundations: structure, tokens, data, AI
+Folder structure
+stylemuse/
+app/ 	# Expo Router screens (one file per Figma frame)
+(auth)/ 	# splash, sign-up, login, forgot, otp, reset
+(onboarding)/ 	# skin scan, palette, metal, body, location,
+dress code, style quiz, style DNA
+(tabs)/ 	# home, looks, capture (centre FAB), wardrobe,
+profile
+look/ 	# today, alternate, occasion, finalized, [id]
+upload/ 	# first-15 upload flow + daily upload flow
+wardrobe/ 	# apparel, bags-shoes, item/[id], insights, shop,
+wishlist
+profile/ 	# edit, style-prefs, notifications, notif-prefs,
+settings, subscription
+permissions/ 	# camera, photos, notifications, denied
+components/ui/ 	# Button, Input, PasswordInput, OtpInput,
+Checkbox, Chip, Card, Toast, Modal, TabBar
+components/feature/ 	# LookCard, ItemTile, SwatchRow, WeatherCard,
+ProgressRing, CalendarGrid
+theme/tokens.ts 	# colours, fonts, spacing from Figma variables
+lib/ 	# supabase client, api calls, revenuecat,
+notifications
+stores/ 	# zustand stores (onboarding draft, session)
+supabase/migrations/ 	# SQL schema + RLS
+supabase/functions/ 	# edge functions (AI, cron, shopping)
+docs/BUILD.md 	# this document
+CLAUDE.md / .cursor/rules
+Design tokens (from Figma variables)
+Token 	Value
+Primary taupe (buttons, CTA
+background)
+#6F6259
+Text primary 	#272421
+Text secondary 	#756D67
+Page 5 of 89
+
+-- 5 of 89 --
+
+The file also has a full Peach colour variant of every flow. Build the taupe version first and
+keep colours in tokens.ts , so Peach becomes a theme switch later.
+Data model (Supabase tables)
+Token 	Value
+Border 	#DDD5CD
+CTA text on primary 	#FFFFFF
+Heading font (H1) 	Cormorant Garamond SemiBold, 32
+CTA font 	Cormorant Garamond SemiBold, 16 (secondary
+14)
+Body 	Manrope Regular, 14
+Field title 	Manrope SemiBold, 13, letter-spacing 0.5
+Caption 	Manrope Regular, 12
+Screen frame 	393 × 852 (iPhone 15/16)
+Table 	Key columns
+profiles 	id, full_name, email, avatar_url, city, lat, lng, plan
+(basic / pro), streak_days, created_at
+style_profile 	user_id, skin_tone, undertone, season_palette,
+best_colors[], avoid_colors[], best_metal,
+body_shape, dress_code, style_vibes[],
+stone_matches[]
+wardrobe_items 	id, user_id, image_url, cutout_url, category (top,
+bottom, dress, activewear, outerwear, bag, shoes,
+jewellery), subcategory, colors[], material, pattern,
+occasion[], season[], source (upload / manual /
+purchase), added_at
+outfit_logs 	id, user_id, date, photo_url, detected_item_ids[],
+ai_summary, suggested_look_id, matched (bool)
+Page 6 of 89
+
+-- 6 of 89 --
+
+AI services (Supabase Edge Functions)
+Table 	Key columns
+looks 	id, user_id, title, occasion, item_ids[], cover_url,
+reason, weather_snapshot, source (daily / alternate
+/ occasion / remix), status (suggested, worn,
+saved), created_at
+saved_looks 	user_id, look_id
+wardrobe_gaps 	id, user_id, item_name, color_hex, unlocks_count,
+reasons[], status
+wishlist 	id, user_id, title, brand, price, size, color, url,
+image_url, tags[], purchased (bool)
+notifications 	id, user_id, type (look, shopping, insight, streak,
+recap), title, body, read, created_at
+notification_prefs user_id, daily_look_time, daily_look, weather,
+new_item, gaps, streak, price_drop, wishlist,
+smart_buy, features, weekly_recap
+weekly_reports 	id, user_id, week_start, looks_created,
+items_added, wear_match_pct, top_colors[],
+most_worn[], unused_items[], insights[]
+usage_counters 	user_id, date, suggestions_used
+Function 	Input → output 	Used on
+analyze-skin 	face photo → skin tone,
+undertone, season palette, best
+and avoid colours, best metal,
+stone matches
+Analyzing skin tone → Style
+DNA
+tag-outfit 	outfit photo → list of items
+(category, colour, pattern, fabric,
+silhouette) + cut-outs
+First 15 uploads, daily upload,
+add item
+generate-remix 	wardrobe items + style profile →
+25 starter looks
+First-upload unlock ("25 New
+Looks Ready")
+Page 7 of 89
+
+-- 7 of 89 --
+
+Ask every AI function to return strict JSON that matches a TypeScript type, and validate it
+with Zod before saving. Enforce the 3-per-day Basic limit inside daily-look using
+usage_counters , never only in the app.
+Screen-by-screen spec
+The Figma file holds 70 screens in 9 flows (taupe theme), plus a Peach copy of each. Each
+row below is one screen: what it shows, the logic behind it, and which tool builds it.
+"Cursor" means the UI is built in Cursor from the Figma frame; the data and backend
+behind it come from the Claude Code tasks in the build phases.
+Bottom tab bar (on Home, Looks, Wardrobe, Profile): Home · Looks · centre camera
+button · Wardrobe · Profile. The camera button always opens the daily outfit upload.
+Function 	Input → output 	Used on
+daily-look 	wardrobe + style profile +
+weather + dress code + occasion
+→ 1 look (items, colour accent,
+styling tip)
+Today's Look, Alternate Look,
+Change Occasion
+compare-log 	today's log + suggested look →
+match note + improved
+suggested look
+Log detail, AI Suggested Look
+wardrobe-gaps 	wardrobe → missing pieces with
+"unlocks N outfits"
+Wardrobe Insights
+shop-item 	gap item → retailer offers (store,
+title, price, link)
+Shop This Item, price-drop
+cron
+weekly-report (cron,
+Sunday)
+week's logs + looks → weekly
+summary + insights
+Weekly Style Recap
+send-daily-look
+(cron, hourly)
+users whose local time = their
+daily look time → generate look +
+push
+7 AM notification
+Page 8 of 89
+
+-- 8 of 89 --
+
+Every daily upload adds items to the wardrobe, so tomorrow's suggestions improve. Smart
+Buy (Flow 7) branches off the wardrobe for Pro users.
+Flow 1 — Authentication (10 screens)
+user journey · setup once, then the daily loop
+# 	Screen 	What's on it 	Logic 	Build in
+1.1 	Splash 	Full-bleed fashion
+photo, STYLE muse
+logo, "Smarter
+styling. Less time
+deciding.", "Your
+personal styling
+companion", Get
+Started, "Already
+have an account?
+Log in"
+On launch: if a session
+exists, skip to Home (or
+resume onboarding if not
+finished). Get Started →
+Sign Up; Log in → Login
+Cursor
+1.2 	Sign Up 	Full name, email,
+password (eye
+toggle), Create
+Account, Google
+and Apple buttons,
+Terms + Privacy
+consent text
+Validate fields; Supabase
+signUp ; send email OTP;
+show field errors with the
+Input/Error state
+Cursor (UI),
+Claude Code
+(auth)
+Page 9 of 89
+
+-- 9 of 89 --
+
+Shared components to build first: Input (default, focused, filled, error, disabled), Password
+input (hidden / visible), Button (primary, pressed, disabled, secondary, text link), OTP digit
+(empty, filled, error), Checkbox. These are already defined as components in your Figma
+file.
+# 	Screen 	What's on it 	Logic 	Build in
+1.3 	Account
+created
+Wardrobe photo,
+"Welcome to STYLE
+muse", Done
+Shown after OTP success.
+Done → Onboarding 2.1
+Cursor
+1.4 	Login 	Email, password,
+Forgot password?,
+Log In, Google,
+Apple, Sign up link
+signInWithPassword /
+OAuth. Route to Home or to
+the unfinished onboarding
+step
+Cursor (UI),
+Claude Code
+(auth)
+1.5 	Forgot
+password
+Email field, Send
+Code, Back to Log In
+Send reset OTP to the email Cursor
+1.6 	Verify your
+email (OTP)
+Masked email +
+Edit, 6 digit boxes,
+Resend Code, 30 s
+timer, Verify Code
+Auto-advance between
+boxes, paste support, error
+state, resend after timer.
+Used for both sign-up and
+reset
+Cursor (UI),
+Claude Code
+(OTP logic)
+1.7 	Create a new
+password
+New + confirm
+password, live
+checklist (8 chars,
+uppercase, number,
+special), Reset
+Password
+Button disabled until all 4
+rules pass and both fields
+match
+Cursor
+1.8 	Password
+changed
+Check icon, success
+text, Go to Login
+→ Login 	Cursor
+1.9 	Change
+password
+(from
+Settings)
+Current, new,
+confirm password,
+same checklist,
+Update Password,
+Cancel
+Re-authenticate with
+current password, then
+update
+Cursor (UI),
+Claude Code
+(logic)
+1.10 Password
+updated
+Check icon, Done 	→ back to Settings 	Cursor
+Page 10 of 89
+
+-- 10 of 89 --
+
+Flow 2 — Onboarding and Style DNA (14 screens)
+Onboarding builds the style_profile . Save each answer to a local Zustand draft as the
+user goes, and write it to Supabase on the last screen. If the app is closed, it resumes at
+the last unfinished step.
+# 	Screen 	What's on it 	Logic 	Build in
+2.1 	Skin tone intro
+— "Let's find
+your best
+colors"
+Face photo with
+swatches, tips
+(natural light, no
+filters or heavy
+makeup, face clearly
+visible), Take Photo,
+Upload from Gallery
+Take Photo → camera
+permission check;
+gallery → photo
+permission check
+Cursor
+2.2 Allow camera
+access
+Illustration,
+explanation, Allow,
+Not now
+System permission
+prompt only after
+Allow. Denied → 9.4
+Cursor + Claude
+Code
+(permission
+helper)
+2.3 Live camera
+capture
+Front camera, dotted
+face oval, "Position
+your face in the
+frame", "Hold steady
+for a clear capture",
+shutter, gallery, flip
+expo-camera front
+lens; optional face
+detection to enable
+the shutter only
+when a face is inside
+the oval
+Claude Code
+(camera logic),
+Cursor (overlay
+UI)
+2.4 Review photo 	Captured photo,
+"Looks good!" tag,
+note "This photo will
+be used to analyse
+your skin tone", Use
+This Photo, Retake
+Compress to ~1080
+px JPEG before
+upload
+Cursor
+Page 11 of 89
+
+-- 11 of 89 --
+
+# 	Screen 	What's on it 	Logic 	Build in
+2.5 Analyzing 	Circular photo,
+"Analyzing your
+unique coloring…",
+steps: analysing skin
+tone → detecting
+undertone →
+preparing your
+palette, progress bar,
+"Approx. 10 seconds"
+Upload photo → call
+analyze-skin ; tick
+steps as the call
+progresses; retry
+screen on failure
+Claude Code
+(function),
+Cursor
+(animation)
+2.6 Analysis result
+— "Warm
+Undertone"
+Undertone swatch,
+headline (e.g. "Earthy,
+Golden & Radiant"),
+description, "What
+this means" bullets,
+on-device privacy
+note, See My Colors
+Text comes from the
+analyze-skin
+JSON
+Cursor
+2.7 Personal palette
+— "Warm
+Autumn Palette"
+Colour chips grouped
+as Rich & Warm and
+Soft & Neutral, plus
+Colours to Minimise,
+Continue
+Save best_colors
+and avoid_colors
+Cursor
+2.8 Jewelry match
+— "Your Best
+Metal Match"
+Best match card (e.g.
+Yellow Gold, BEST
+MATCH tag + reason),
+second option (Silver
+& Platinum), Continue
+Save best_metal;
+this drives all
+jewellery
+suggestions
+Cursor
+2.9 Choose your
+shape
+5 body shape cards:
+Hourglass, Triangle,
+Round, Rectangle,
+Inverted Triangle
+Single select;
+Continue disabled
+until one is picked
+Cursor
+2.10 Set your
+location
+(weather sync)
+City search field,
+current seasonal
+climate card (forecast
+range, climate type),
+styling note
+City autocomplete +
+OpenWeather
+lookup; save city and
+lat/lng
+Cursor (UI),
+Claude Code
+(weather API)
+Page 12 of 89
+
+-- 12 of 89 --
+
+Note: your idea mentioned asking for the "most wearable style". In the designs this is
+covered by dress code (2.11) and style personality (2.12).
+Flow 3 — Home and first wardrobe build (11 screens)
+A new user has an empty wardrobe, so the app cannot suggest looks yet. This flow asks
+for 15 outfit photos, tags every item, then unlocks 25 starter looks ("remix").
+# 	Screen 	What's on it 	Logic 	Build in
+2.11 What's your
+dress code?
+Corporate / Office,
+Casual / WFH,
+Creative / Freelance,
+Student, Active / On-
+the-go, each with a
+one-line description
+Multi-select (design
+shows two ticked)
+Cursor
+2.12 What's your
+style
+personality?
+Photo grid: Classic,
+Minimalist, Trendy,
+Bohemian,
+Streetwear, Elegant,
+Sporty, Romantic;
+Reveal My Style
+Multi-select style
+vibes
+Cursor
+2.13 Creating your
+Style DNA
+Progress ring (e.g.
+82%), steps: colour
+palette → lifestyle →
+style personality →
+recommendations →
+finalising
+Save full
+style_profile ;
+build the summary
+Cursor
+(animation),
+Claude Code
+(save)
+2.14 Your Style DNA 	Summary rows: skin
+tone, undertone,
+seasonal palette, body
+shape, style
+archetype,
+recommended metal,
+stone compatibility;
+Start Styling Me
+→ Home. Then start
+Flow 3 (first 15 outfit
+uploads)
+Cursor
+Page 13 of 89
+
+-- 13 of 89 --
+
+# 	Screen 	What's on it 	Logic 	Build in
+3.1 	Home 	"Good Morning,
+name", avatar, bell,
+weather card
+(temp, city, advice),
+Today's Look card
+(image, title, item
+thumbnails, View
+Full Look), "Your 30
+Day Progress" (e.g.
+18/30 days, ON
+TRACK, tip), tab bar
+Greeting by local time.
+Before 15 uploads, the
+Today's Look card is
+replaced by an "upload
+your outfits" progress
+card. Bell →
+Notifications (8.4)
+Cursor (UI),
+Claude Code
+(home data hook)
+3.2 Add Your
+Outfit Photo
+Polaroid illustration,
+tip (clear full-outfit
+photo, good light),
+Take Photo, Upload
+from Gallery
+Permission checks (9.1
+/ 9.2)
+Cursor
+3.3 Camera view 	Full-screen back
+camera, "Position
+your full outfit
+inside the frame",
+Photo / Portrait
+modes, shutter,
+gallery, flip
+expo-camera back lens Claude Code
+(camera), Cursor
+(overlay)
+3.4 Does this look
+good?
+Photo preview,
+"Make sure your full
+outfit is visible and
+clean", Use This
+Photo, Retake
+Compress and upload
+to Storage
+Cursor
+3.5 Adding to your
+collection
+Uploading card
+animation, "This
+won't take long"
+Calls tag-outfit →
+creates
+wardrobe_items
+(deduplicates items
+already in the
+wardrobe)
+Claude Code
+( tag-outfit ),
+Cursor
+(animation)
+Page 14 of 89
+
+-- 14 of 89 --
+
+# 	Screen 	What's on it 	Logic 	Build in
+3.6 Great, keep
+going!
+Progress ring "3 / 15
+outfits uploaded",
+thumbnails of
+uploaded outfits +
+empty slots, Add
+Another Photo, I'll
+do this later
+Count from
+outfit_logs. "Later" →
+Home with the
+progress card
+Cursor
+3.7 	You're All Set! 	Gift illustration, "15
+outfits uploaded
+successfully",
+detected item row,
+"Preparing your
+personalised
+looks…"
+Triggers generate-
+remix (async job)
+Cursor (UI),
+Claude Code
+(job)
+3.8 25 New Looks
+Ready
+"Remix complete"
+gift, See My Looks
+Shown when the job
+finishes; also sends a
+push if the user left
+the screen
+Cursor
+3.9 Your Outfits
+Are Ready
+(Looks tab)
+Filter chips All /
+Casual / Work / Date
+/ Weekend, 2-
+column grid of look
+cards (image, title,
+short items line,
+heart)
+Reads looks where
+source = remix. Heart
+toggles saved_looks
+Cursor
+3.10 Look detail
+(e.g. City
+Neutrals
+Remix)
+Large image, title,
+description,
+"Sources from your
+closet" row (each
+item with "From
+outfit #N"), Save My
+Look
+Item tap → Item details
+(6.5)
+Cursor
+3.11 Saved Looks —
+"Your Favorites
+(6 of 25)"
+Grid of saved looks 	Also reached from
+Profile → Saved Looks
+Cursor
+Page 15 of 89
+
+-- 15 of 89 --
+
+Open question: the Figma frame name says "first 25 outfits" while the screens say "upload
+15 to generate 25 looks". This doc uses 15 uploads; make it a single constant
+( FIRST_UPLOAD_TARGET ) so you can change it.
+Flow 4 — 7 AM Today's Look (4 screens)
+Every morning at the user's daily look time (default 7:00 AM, local time) the send-daily-
+look cron creates a look and sends a push: "Your daily look is ready!". Tapping the push
+opens 4.1.
+# 	Screen 	What's on it 	Logic 	Build in
+4.1 	Today's Look "Styled for You · date",
+hero flat-lay image with
+heart (save), cards:
+Outfit, Bag, Shoes,
+Colour Accent
+swatches, weather (e.g.
+72°F Partly cloudy),
+Styling Tip; Wear this
+Look, Try Another Look,
+Change Occasion
+Built from daily-look
+(wardrobe items +
+palette + metal +
+weather + dress code).
+Heart → saved_looks.
+Wear this Look →
+status "worn" → 4.4
+Cursor (UI),
+Claude Code
+( daily-look )
+4.2 Alternate
+Look
+Large look image,
+advice line ("Same vibe,
+different feel…"), Use
+This Instead
+Calls daily-look
+again with "different
+from look X". Counts
+toward the 3 per day
+Basic limit; show the
+upgrade sheet when
+the limit is hit
+Cursor (UI),
+Claude Code
+(limit check)
+4.3 Change the
+Occasion
+Radio list: Job
+Interview, First Date,
+Wedding Guest, Girls'
+Night, Gym, Work
+Presentation; Generate
+Look
+Calls daily-look with
+the chosen occasion →
+back to 4.1 with the
+new look
+Cursor
+Page 16 of 89
+
+-- 16 of 89 --
+
+The look image: for Basic, show a grid of the user's own item cut-outs (cheapest, always
+accurate). Generating a flat-lay image with an image model can be a later Pro feature.
+Flow 5 — Daily outfit upload and photo journal (9 screens)
+The centre camera button opens this flow. Each day's upload is saved as an outfit_logs
+row, compared with that day's suggested look, and feeds the weekly report.
+# 	Screen 	What's on it 	Logic 	Build in
+4.4 Look
+Finalized
+Check icon, "You're all
+set. Have a great day!",
+"Own your style"
+illustration, Back to
+Home
+Marks the look as
+today's planned outfit;
+later compared with
+the evening upload
+(Flow 5)
+Cursor
+# 	Screen 	What's on it 	Logic 	Build in
+5.1 	Add Today's
+Outfit
+(empty)
+Dashed upload box,
+"Full body or flat lay.
+Works best in good
+lighting.", Camera,
+Photo Library,
+Upload Photo
+(disabled)
+Upload stays disabled
+until a photo is chosen
+Cursor
+5.2 Camera view 	Same camera as 3.3 	Reuse the 3.3
+component
+Cursor
+5.3 Add Today's
+Outfit (filled)
+Photo in the box,
+Upload Photo
+enabled
+Upload to Storage 	Cursor
+5.4 Analyzing
+Your Outfit
+Circular photo with
+progress (e.g. 68%),
+checklist: Category,
+Color, Print, Fabric,
+Silhouette
+Calls tag-outfit ; ticks
+each attribute as it is
+returned
+Claude Code
+(function),
+Cursor (UI)
+Page 17 of 89
+
+-- 17 of 89 --
+
+# 	Screen 	What's on it 	Logic 	Build in
+5.5 Outfit
+Logged!
+Check icon, "added
+to your photo
+journal and
+wardrobe",
+Detected Items list
+(e.g. Blazer · Beige ·
+Solid), View
+Progress, Done
+New items →
+wardrobe_items;
+existing ones → linked;
+streak +1. View
+Progress → 5.6
+Cursor (UI),
+Claude Code
+(streak logic)
+5.6 Photo journal
+calendar
+Month header with
+arrows, calendar
+with outfit
+thumbnails on
+logged days, today
+highlighted, "Tap
+any logged date to
+view your outfit
+details", tab bar
+Month query on
+outfit_logs. Tap a day →
+5.7
+Cursor
+5.7 Log detail
+(date)
+Day photo, AI
+description,
+Detected Items row,
+AI Suggested Look
+card ("A similar
+polished look", View
+Suggested Look)
+Calls compare-log
+once per log and caches
+the result
+Cursor (UI),
+Claude Code
+( compare-log )
+5.8 Suggested
+Look
+Look image,
+description, Outfit
+Pieces row ("From
+your closet"),
+Styling Insight (e.g.
+"You often lean
+towards neutral
+tones…"), More
+Like This grid, Try
+This Look
+Try This Look → saves it
+as a look → 5.9
+Cursor
+Page 18 of 89
+
+-- 18 of 89 --
+
+Weekly report. Every Sunday the weekly-report cron compares the week's suggested
+looks with what the user actually logged. It saves looks created, items added, a
+suggestion-vs-worn match %, top colours, most-worn and unused items, and 2–3
+personalised insights. A push opens a report screen. There is no dedicated weekly report
+screen in Figma yet; it appears only as the "Your Weekly Style Recap" notification. Design
+one report screen before Phase 5.
+Flow 6 — Wardrobe (7 screens)
+# 	Screen 	What's on it 	Logic 	Build in
+5.9 Look Finalized Check icon, look
+image, "Own your
+style", Back to
+Home
+Same component as 4.4 Cursor
+# 	Screen 	What's on it 	Logic 	Build
+in
+6.1 	My Wardrobe 	"Everything you own,
+organized in one place",
+Apparel card (24 items
+detected, 4 thumbnails),
+Bags & Shoes card (10
+saved items), Wardrobe
+Insights card ("2
+wardrobe gaps
+identified", View Insights),
+motto footer, tab bar
+Counts by category; gaps
+count from wardrobe_gaps
+Cursor
+6.2 Apparel 	Category chips: All, Tops,
+Bottoms, Dresses,
+Activewear; "24 items
+detected"; 3-column grid
+of item cut-outs
+Filter by category; paginate
+with FlatList
+Cursor
+6.3 Bags & Shoes 	Chips: All, Bags, Shoes; 3-
+column grid
+Same component as 6.2
+with other categories
+Cursor
+Page 19 of 89
+
+-- 19 of 89 --
+
+Jewellery gap. Your brief says users can store and add jewellery, but the wardrobe
+designs only have Apparel and Bags & Shoes. Add a third card, "Jewellery & Accessories"
+(chips: Earrings, Necklaces, Rings, Bracelets, Watches), reusing 6.2. The data model
+already supports it.
+# 	Screen 	What's on it 	Logic 	Build
+in
+6.4 Item Details 	Large item image, name,
+one-line description,
+Category (e.g. Outerwear
+> Blazer), Colors
+swatches, Material,
+Occasion, Added on,
+Delete
+Fields come from tag-
+outfit ; make them
+editable later
+Cursor
+6.5 Delete
+confirmation
+Bottom sheet: "Are you
+sure you want to delete
+this item?", Cancel, Delete
+(red)
+Soft delete first so Undo
+can restore it
+Cursor
+6.6 Apparel +
+toast
+Grid with toast "Item
+removed from your
+wardrobe" + Undo
+Undo within ~5 s restores
+the item
+Cursor
+6.7 Empty state 	Hanger illustration, "No
+items here yet", "Add
+items to build your
+wardrobe and get better
+style suggestions", + Add
+Item
++ Add Item → upload flow in
+single-item mode
+Cursor
+Page 20 of 89
+
+-- 20 of 89 --
+
+Flow 7 — Wardrobe Insights and Smart Buy (4 screens, Pro)
+# 	Screen 	What's on it 	Logic 	Build in
+7.1 	Wardrobe
+Insight
+"1 key item can unlock
+even more looks for
+you", Missing Piece
+card (e.g. Warm Ivory
+Tailored Blazer,
+#F5F4ED), Why It
+Matters (completes 8
+more outfits, adds
+polish to casual looks,
+works across all
+seasons), Shop This
+Item
+From wardrobe-
+gaps ; the colour
+comes from the
+user's palette
+Cursor (UI), Claude
+Code ( wardrobe-
+gaps )
+7.2 Shop This
+Item
+"Compare prices from
+your favourite
+retailers", list of retailer
+cards (store, product,
+price, arrow), Save To
+Wishlist
+shop-item results;
+arrow opens the
+retailer link in an in-
+app browser
+Cursor (UI), Claude
+Code ( shop-item )
+7.3 	My Wishlist Item cards (image,
+name, brand, price ·
+size · colour,
+description, tags,
+heart), select circle, I
+Bought This
+Selecting + I Bought
+This → creates a
+wardrobe item with
+source = purchase →
+7.4. Daily cron
+checks prices →
+Price Drop push
+Cursor (UI), Claude
+Code (price cron)
+7.4 New Item
+Added
+Celebration check,
+"You've unlocked 8
+more outfit
+combinations with
+your Warm Ivory
+Blazer", 4 looks (Casual
+Chic, Date Night, Work
+Ready, Weekend Easy),
+See Your New Looks
+Calls generate-
+remix for the new
+item only
+Cursor
+Page 21 of 89
+
+-- 21 of 89 --
+
+For Basic users, 6.1's Insights card shows a blurred preview with an Upgrade button that
+opens 8.7.
+Flow 8 — Profile, settings and subscription (7 screens)
+# 	Screen 	What's on it 	Logic 	Build in
+8.1 	Profile 	Avatar, name, Edit
+Profile, stats (142
+Items, 48 Looks
+Created, 12 Days
+Style Streak),
+menu: Style
+Preferences, Saved
+Looks, My Wishlist,
+Notifications,
+Settings, About
+StyleMuse, Log Out
+(red), tab bar
+Stats from counts; Log
+Out clears the session
+→ Splash
+Cursor
+8.2 Edit Profile 	Avatar with camera
+badge, Full Name,
+Email, Location,
+Password (Change
+→ 1.9), Update
+Profile
+Avatar upload to
+Storage; email change
+needs re-verification
+Cursor (UI),
+Claude Code
+(email change)
+8.3 Style
+Preferences
+Style Vibe chips
+(Minimalist, Classic,
+Bohemian,
+Streetwear,
+Elegant), Body
+Shape chips, Color
+Palette swatches,
+Save Preferences
+Edits style_profile; a
+"Retake skin scan" link
+can reopen 2.1
+Cursor
+Page 22 of 89
+
+-- 22 of 89 --
+
+# 	Screen 	What's on it 	Logic 	Build in
+8.4 Notifications 	Filter chips All /
+Looks / Shopping /
+Insight; list (Daily
+Look ready,
+Wardrobe Gap
+Found, Style Streak,
+Price Drop Alert,
+Try Occasion Mode,
+Weekly Style
+Recap) with time-
+ago
+Reads the notifications
+table; tap deep-links to
+the screen; mark as
+read
+Cursor
+8.5 Notification
+Preferences
+Daily Styling (7 AM
+Daily Look time
+picker, daily
+suggestions,
+weather-based),
+Wardrobe Updates
+(new item, insights
+& gaps, streak
+reminders, price
+drops, wishlist,
+Smart Buy), App
+Updates (new
+features, weekly
+recap) toggles
+Saves
+notification_prefs; the
+cron reads
+daily_look_time
+Cursor (UI),
+Claude Code
+(cron reads prefs)
+Page 23 of 89
+
+-- 23 of 89 --
+
+Flow 9 — Permission states (4 screens)
+# 	Screen 	What's on it 	Logic 	Build in
+8.6 Settings 	Account Settings
+(Account &
+Subscription, Edit
+Profile),
+Preferences (Style,
+Notifications),
+Support & Legal
+(Help & Support,
+Privacy Policy,
+Terms of Service),
+Other (Rate
+StyleMuse, Share
+with Friends, App
+Version)
+Store review via expo-
+store-review; share
+sheet; legal pages as
+web links
+Cursor
+8.7 	Account &
+Subscription
+User card, Current
+Plan (StyleMuse
+Basic, FREE PLAN:
+3 daily outfit
+suggestions, basic
+wardrobe
+management,
+limited style
+insights), Premium
+Unlock Benefits,
+Choose Your Plan
+(Monthly $4.99,
+Yearly $39.99 BEST
+VALUE), Upgrade
+to Pro, Delete
+Account
+RevenueCat offerings
++ purchase; Restore
+Purchases link needed
+(App Store rule);
+Delete Account
+deletes all user data
+(required by both
+stores)
+Cursor (UI),
+Claude Code
+(RevenueCat +
+delete)
+# 	Screen 	What's on it 	Logic 	Build in
+9.1 	Allow Camera
+Access
+Illustration, reason
+text, Allow, Not
+now
+Show before the system
+prompt (pre-permission)
+Cursor
+Page 24 of 89
+
+-- 24 of 89 --
+
+Build one usePermission(type) hook in Claude Code that decides which of these 4
+screens to show, and reuse it everywhere.
+Build phases and prompts
+Build in 8 phases. Each phase ends with something you can run on your phone through
+Expo Go or a dev build. Finish a phase, test it, then commit before starting the next.
+# 	Screen 	What's on it 	Logic 	Build in
+9.2 Allow Photo
+Library Access
+Photo grid
+illustration, reason
+text, Allow, Not
+now
+Same pattern 	Cursor
+9.3 Stay on Track
+(notifications)
+Bell illustration,
+sample "7:00 AM
+— Your daily look
+is ready!", Allow
+Notifications, Not
+now
+Ask after onboarding ends,
+then register the Expo push
+token
+Cursor
+(UI),
+Claude
+Code
+(push
+token)
+9.4 Camera Access
+Needed
+(denied)
+Warning badge, 4
+steps to enable in
+Settings, Go to
+Settings, Ask
+Later
+Linking.openSettings() 	Cursor
+Phase Goal 	Screens 	Main tool
+0 	Repo, tokens, components,
+Supabase project
+— 	Claude Code
+1 	Auth 	1.1–1.10 	Claude Code (logic) +
+Cursor (UI)
+2 	Onboarding + skin scan + Style
+DNA
+2.1–2.14, 9.1–9.4 	Claude Code (AI + camera)
++ Cursor (UI)
+3 	Home + first 15 uploads +
+tagging + 25 remix looks
+3.1–3.11 	Claude Code (AI) + Cursor
+(UI)
+Page 25 of 89
+
+-- 25 of 89 --
+
+Phase 0 — Setup (Claude Code)
+Read docs/BUILD.md. Create an Expo app with TypeScript and Expo Router called
+stylemuse,
+using the folder structure in the "Folder structure" section. Install
+NativeWind, Zustand,
+TanStack Query, Supabase JS, expo-camera, expo-image-picker, expo-image-
+manipulator,
+expo-notifications, react-native-purchases. Load the fonts Cormorant Garamond
+(SemiBold)
+and Manrope (Regular, SemiBold). Create theme/tokens.ts from the "Design
+tokens" table.
+Build components/ui: Button (primary, pressed, disabled, secondary, text
+link), Input
+(default, focused, filled, error, disabled), PasswordInput, OtpInput (6
+boxes), Checkbox,
+Chip, Card, Toast, BottomSheet, and a TabBar with a raised centre camera
+button.
+Write CLAUDE.md and .cursor/rules with the stack, folders and token rules.
+Set up Supabase: write migrations for every table in the "Data model"
+section, with RLS
+so users can only read and write their own rows, storage buckets "outfits",
+"items",
+"avatars" (private), and a seed script with one demo user and 20 wardrobe
+items.
+Phase Goal 	Screens 	Main tool
+4 	Wardrobe 	6.1–6.7 +
+jewellery card
+Cursor
+5 	Daily look, push, daily upload,
+journal, weekly report
+4.1–4.4, 5.1–5.9 	Claude Code (cron + AI) +
+Cursor (UI)
+6 	Profile, settings, notifications,
+subscription
+8.1–8.7 	Cursor (UI) + Claude Code
+(RevenueCat)
+7 	Insights + Smart Buy (Pro) 	7.1–7.4 	Claude Code (AI +
+shopping) + Cursor (UI)
+8 	QA, polish, store release 	all 	Claude Code
+Page 26 of 89
+
+-- 26 of 89 --
+
+Phase 1 — Auth
+Claude Code: Wire Supabase auth: email+password sign up with 6-digit email
+OTP, login, forgot password with OTP, reset password, change password, Google
+and Apple sign in. Add a session gate in app/_layout.tsx that routes to
+(auth), (onboarding) or (tabs).
+Cursor (once per screen, with the Figma frame link): Build app/(auth)/login.tsx to
+match this Figma frame exactly using components/ui and theme/tokens. Use the
+existing useAuth hook. No new colours or fonts.
+Phase 2 — Onboarding and skin analysis
+Claude Code: Create the analyze-skin edge function. Input: storage path of a
+face photo. Send it to the vision model with a prompt that returns strict
+JSON {skin_tone, undertone, season_palette, headline, description,
+what_it_means[], best_colors[{name,hex,group}], avoid_colors[], best_metal,
+second_metal, metal_reason, stone_matches[]}. Validate with Zod, save to
+style_profile, return it. Also build usePermission(type) and the camera
+capture component with a face oval overlay.
+Cursor: screens 2.1–2.14 and 9.1–9.4 from Figma, reading and writing the onboarding
+Zustand store.
+Phase 3 — First wardrobe build
+Claude Code: Create tag-outfit (photo → items[] with category, subcategory,
+colors, pattern, material, silhouette, occasion, season; crop each item and
+remove background; dedupe against existing wardrobe_items) and generate-remix
+(wardrobe + style_profile → 25 looks using only owned items, each with title,
+occasion, item_ids, reason). Run remix as a background job and send a push
+when done.
+Cursor: screens 3.1–3.11.
+Phase 4 — Wardrobe
+Cursor: Build the wardrobe screens 6.1–6.7 from Figma, plus a Jewellery &
+Accessories card and grid reusing the Apparel grid. Soft delete with a 5 s
+Undo toast.
+Page 27 of 89
+
+-- 27 of 89 --
+
+Phase 5 — Daily loop
+Claude Code: Create daily-look (wardrobe + style_profile + weather for the
+user's city + dress code + optional occasion + exclude_look_id → one look
+with items, colour accent hexes, styling tip). Enforce 3 per day for
+plan=basic using usage_counters and return 402 when over. Create send-daily-
+look, a cron that runs every 15 minutes, finds users whose local time matches
+daily_look_time, generates the look and sends an Expo push. Create compare-
+log and weekly-report (cron, Sunday 6 PM local).
+Cursor: screens 4.1–4.4 and 5.1–5.9, plus a simple Weekly Report screen.
+Phase 6 — Profile and subscription
+Claude Code: Integrate RevenueCat: products monthly 4.99 and yearly 39.99,
+entitlement "pro". Add usePlan() and a <ProGate> wrapper that shows the
+upgrade sheet. Add Restore Purchases and a delete-account edge function that
+removes all user rows and storage files.
+Cursor: screens 8.1–8.7.
+Phase 7 — Smart Buy
+Claude Code: Create wardrobe-gaps (wardrobe → up to 3 missing pieces with
+colour from the user's palette, unlocks_count and 3 reasons) and shop-item
+(search a shopping API for the gap item, return retailer, title, price, url,
+image). Add a daily price-check cron for wishlist items that sends Price Drop
+pushes.
+Cursor: screens 7.1–7.4, all wrapped in <ProGate>.
+Phase 8 — Release
+Claude Code: Add Sentry and PostHog, write unit tests for the edge function
+JSON validation, configure EAS build profiles, app icons and splash, privacy
+manifest and camera/photo usage strings, then run eas build for iOS and
+Android.
+Page 28 of 89
+
+-- 28 of 89 --
+
+Screen-by-screen build prompts
+These are ready-to-paste prompts for every screen, in build order. Each one names its tool
+(Claude Code or Cursor) and includes the Figma frame link, the file to create, the exact
+layout, states, logic, navigation, and a checklist where needed.
+How to use these prompts
+1. Copy this document into your repo as docs/BUILD.md .
+2. In every new Claude Code or Cursor chat, paste the Master context prompt first.
+Then paste one screen prompt at a time.
+3. Run the setup prompts (S1–S6) in Claude Code before any screen. Screens reuse what
+they create.
+4. In Cursor, connect the Figma MCP server (or Dev Mode) so the Figma link in each
+prompt opens the real frame. Without it, attach a screenshot of the frame.
+5. After each screen: run it on your phone, tick the done-checklist in the prompt, then
+commit ( git commit -m "screen 2.7 palette" ).
+All Figma links point to the taupe frames in file tbysiodiN4q1Il5wDQC1JP . If a frame and a
+prompt disagree on visuals, the frame wins. If they disagree on logic, the prompt wins.
+Master context prompt (paste first in every chat)
+You are building StyleMuse, an AI personal stylist mobile app. I am a solo
+developer.
+Read docs/BUILD.md before doing anything.
+PRODUCT: Users scan their face once to get skin tone, undertone, a seasonal
+colour palette and
+best jewellery metal; pick body shape, city, dress code and style personality
+(= "Style DNA").
+They upload outfit photos; AI tags every item into a digital wardrobe
+(apparel, bags & shoes,
+jewellery). Every morning at their chosen time (default 7:00 AM local) they
+get "Today's Look"
+built only from items they own, matched to palette, metal, weather and
+occasion. They upload
+what they actually wore; AI compares it with the suggestion; a weekly report
+summarises patterns.
+Plans: StyleMuse Basic (free: 3 outfit suggestions/day, basic wardrobe,
+limited insights) and
+Page 29 of 89
+
+-- 29 of 89 --
+
+Pro ($4.99/month or $39.99/year: unlimited suggestions, advanced analytics &
+combos, Smart Buy
+shopping recommendations, priority support).
+STACK (do not change): Expo (latest SDK) + Expo Router + TypeScript (strict).
+NativeWind for
+styling with tokens from theme/tokens.ts. Zustand for local state, TanStack
+Query for server
+data. Supabase (Auth, Postgres with RLS, Storage, Edge Functions in
+TypeScript/Deno).
+RevenueCat for subscriptions. Expo Notifications for push. expo-camera, expo-
+image-picker,
+expo-image-manipulator, expo-image for images. Zod for validating every
+API/AI response.
+DESIGN RULES:
+- Frame size 393x852. Respect safe areas (status bar top, home indicator
+bottom).
+- Colours only from tokens: primary #6F6259 (buttons), textPrimary #272421,
+textSecondary
+#756D67, border #DDD5CD, onPrimary #FFFFFF, surface #FFFFFF, card/cream
+#F6F2EE,
+accentGold #B8925A (eyebrow labels), danger #D64545, success #2E7D4F (the
+last four are estimated
+from screenshots; read exact values from Figma). Never hard-code hex in
+screens.
+- Fonts: headings/CTA = Cormorant Garamond SemiBold (H1 32, screen title 28,
+CTA 16,
+secondary CTA 14). Body = Manrope (body 14 Regular, field title 13 SemiBold
+letter-spacing 0.5
+uppercase, caption 12 Regular). Eyebrow labels = Manrope 11 SemiBold
+uppercase, letter-spacing 1.5, accentGold.
+- Primary button: full width minus 24px side padding, height 52, radius 16,
+primary bg, white
+Cormorant text. Secondary: white bg, 1px border, primary text. Text link:
+underlined Cormorant.
+- Screen padding 24 horizontal. Back chevron top-left at 24/56. Cards radius
+16, 1px border.
+- Every screen: loading, error and empty states; disabled buttons while a
+request runs;
+haptic light tap on primary actions; accessible labels on every touchable.
+CODE RULES:
+Page 30 of 89
+
+-- 30 of 89 --
+
+- One screen = one file in app/. Reusable UI in components/ui, feature UI in
+components/feature.
+- Data access only through hooks in lib/api/* (TanStack Query). No Supabase
+calls inside JSX.
+- All AI calls go through Supabase Edge Functions; no API keys in the app.
+- Use the exact copy from the Figma frame. Use the existing components before
+creating new ones.
+- After finishing, list the files you changed and anything I must do manually
+(keys, dashboard settings).
+Setup prompts (Claude Code, run once, in order)
+S1 — Project scaffold
+Create the Expo + Expo Router + TypeScript project "stylemuse" with this
+structure:
+app/(auth), app/(onboarding), app/(tabs), app/look, app/upload, app/wardrobe,
+app/profile,
+app/permissions, components/ui, components/feature, theme, lib/api, lib/ai,
+stores, supabase/migrations,
+supabase/functions, docs. Install and configure: nativewind + tailwind config
+reading theme/tokens.ts,
+zustand, @tanstack/react-query, @supabase/supabase-js + AsyncStorage session
+storage,
+expo-camera, expo-image-picker, expo-image-manipulator, expo-image, expo-
+notifications,
+expo-location, expo-haptics, expo-linking, expo-store-review, expo-web-
+browser,
+react-native-purchases, react-native-reanimated, react-native-svg, zod, date-
+fns.
+Load fonts Cormorant Garamond (SemiBold) and Manrope (Regular, Medium,
+SemiBold) with expo-font and keep
+the splash visible until fonts load. Add .env.example with
+EXPO_PUBLIC_SUPABASE_URL,
+EXPO_PUBLIC_SUPABASE_ANON_KEY, EXPO_PUBLIC_REVENUECAT_IOS,
+EXPO_PUBLIC_REVENUECAT_ANDROID.
+Add ESLint + Prettier. Write CLAUDE.md and .cursor/rules/stylemuse.mdc
+containing the master
+context prompt rules. Make the app run with a placeholder home screen.
+S2 — Design tokens and typography
+Page 31 of 89
+
+-- 31 of 89 --
+
+Create theme/tokens.ts with colours, font families, font sizes, spacing
+(4,8,12,16,20,24,32,40),
+radius (8,12,16,24, full) and shadows exactly as in the master context.
+Prepare a second
+"peach" palette object with the same keys (values TODO) and a useTheme() hook
+so the theme can be
+switched later. Create components/ui/Text.tsx with variants: h1, title,
+subtitle, eyebrow,
+body, bodyStrong, fieldTitle, caption, cta, ctaSecondary, link. Every later
+screen must use
+this Text component, never raw <Text> with custom styles.
+S3 — Component library (Figma components: Input/Text 78:517, Input/Password 78:528,
+Button 78:539, OTP 78:545, Checkbox 78:553)
+Build these in components/ui, each with TypeScript props and every state from
+Figma
+(https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-id=78-
+517 and nearby):
+- Button: variants primary | secondary | text-link; states default, pressed
+(darker 8%),
+disabled (40% opacity, no press), loading (spinner, keeps width). Optional
+left icon.
+- TextInput: label above (fieldTitle style), placeholder, states default,
+focused (primary
+border), filled, error (red border + error text below), disabled. Optional
+left icon.
+- PasswordInput: TextInput + eye toggle (hidden/visible).
+- OtpInput: 6 boxes 48x56, auto-advance, backspace goes back, paste a 6-digit
+code fills all,
+states empty, filled, error (red border + shake). Calls onComplete(code).
+- Checkbox + PasswordRules (list of 4 rules with dot that fills when the rule
+passes).
+- Chip (selectable, single or multi), SegmentedChips row (horizontal scroll).
+- Card, ListRow (icon + title + subtitle + chevron or toggle), Toggle.
+- BottomSheet (modal with handle), ConfirmSheet (icon, title, text, Cancel +
+destructive button).
+- Toast (dark pill, check icon, message, optional action like Undo; auto-hide
+5s).
+- ScreenHeader (back chevron, optional centred title, optional close X).
+- ProgressBar, ProgressRing (svg), StepChecklist (rows that show pending /
+spinner / done).
+Page 32 of 89
+
+-- 32 of 89 --
+
+- EmptyState (illustration slot, title, subtitle, button).
+- TabBar for app/(tabs): Home, Looks, centre raised round camera button
+(dark, 56px), Wardrobe,
+Profile; active tab icon + label in textPrimary bold. Camera button pushes
+/upload/daily.
+Create app/dev/components.tsx that shows every component in every state so I
+can check them.
+S4 — Supabase schema
+Create SQL migrations for: profiles, style_profile, wardrobe_items,
+outfit_logs, looks,
+saved_looks, wardrobe_gaps, wishlist, notifications, notification_prefs,
+weekly_reports,
+usage_counters, push_tokens (columns as in docs/BUILD.md "Data model"; add
+created_at/updated_at,
+uuid primary keys, foreign keys with on delete cascade, deleted_at for soft
+delete on
+wardrobe_items). Enable RLS on every table with policies user_id =
+auth.uid(). Trigger: on new
+auth user create profiles + notification_prefs rows with defaults
+(daily_look_time 07:00, all on
+except style streak reminders and wishlist updates). Storage buckets
+(private): avatars, faces,
+outfits, items; policy: users read/write only their own folder <uid>/...
+Generate TypeScript types
+into lib/database.types.ts. Write a seed script with a demo user and 20
+wardrobe items.
+S5 — App shell, session gate and navigation
+In app/_layout.tsx: load fonts, QueryClientProvider, Supabase session
+listener. Routing rules:
+no session -> (auth)/splash; session but profiles.onboarding_step != 'done' -
+> resume that
+(onboarding) screen; otherwise (tabs)/home. Add stores/onboarding.ts (Zustand
++ persist) holding
+every onboarding answer and the current step. Add app/(tabs)/_layout.tsx with
+the custom TabBar.
+Add a deep-link handler for push notifications: data.route ->
+router.push(route).
+S6 — AI and edge-function base
+Page 33 of 89
+
+-- 33 of 89 --
+
+Create supabase/functions/_shared: cors, auth (get user from JWT), supabase
+admin client, ai.ts
+(one function callVision({system, prompt, images[], schema}) that calls our
+vision model, forces
+JSON output, validates with the passed Zod schema, retries once on invalid
+JSON), storage helpers
+(signed URLs), and usage.ts (checkAndIncrement(userId, 'suggestions')
+returning allowed/limit for
+plan basic = 3/day by user's local date, pro = unlimited). Add
+lib/ai/client.ts in the app:
+invokeFunction<T>(name, body) with error mapping (402 -> show upgrade sheet,
+429 -> "try again",
+network -> retry banner). Document every function's request/response type in
+lib/ai/types.ts.
+Prompts · Flow 1 — Authentication
+1.0 Auth logic (Claude Code, run before the screens)
+Page 34 of 89
+
+-- 34 of 89 --
+
+Create lib/api/auth.ts with hooks built on Supabase Auth:
+- useSignUp({fullName, email, password}): supabase.auth.signUp with
+data.full_name; Supabase
+must send a 6-digit email OTP (tell me which dashboard setting/template to
+change).
+- useVerifyOtp({email, token, type: 'signup' | 'recovery'}).
+- useResendOtp(email, type) with a 30 s cooldown returned as secondsLeft.
+- useLogin({email, password}); map errors to friendly text: invalid
+credentials, email not
+confirmed (send OTP again and go to verify screen), too many attempts, no
+internet.
+- useOAuth('google' | 'apple') with expo-auth-session / native Apple sign-in;
+on first OAuth
+login create the profile from the provider name.
+- useSendResetCode(email), useResetPassword(newPassword) (after recovery
+OTP),
+useChangePassword({current, next}) that re-authenticates with the current
+password first.
+- useLogout(): sign out, clear React Query cache and Zustand stores, go to
+splash.
+- validators in lib/validation.ts: email, fullName (2-50 chars), password
+rules
+{min8, upper, number, special} returning which rules pass.
+After login decide the route: onboarding_step != 'done' -> resume onboarding,
+else home.
+1.1 Splash · Cursor
+Page 35 of 89
+
+-- 35 of 89 --
+
+Build screen 1.1 Splash.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=73-222
+FILE: app/(auth)/splash.tsx
+LAYOUT (top to bottom):
+- Full-bleed hero photo (woman in a camel trench coat, top ~70% of the
+screen) fading to
+white at the bottom with a linear gradient. Put the image in
+assets/images/splash-hero.jpg.
+- Logo "STYLE" (Manrope, tracking wide) + "muse" (Cormorant italic) on one
+line, centred.
+- Tagline caption: "Smarter styling. Less time deciding."
+- Heading (Cormorant 24, 2 lines, centred): "Your personal styling
+companion".
+- Primary button "Get Started".
+- Text: "Already have an account? " + link "Log in" (underlined).
+BEHAVIOUR: shown only when there is no session (the root layout handles
+that). Fade the
+content in over 400 ms after fonts load.
+NAVIGATION: Get Started -> /(auth)/sign-up. Log in -> /(auth)/login.
+DONE WHEN:
+- [ ] Matches Figma on iPhone SE and iPhone 15 Pro Max (image crops, text
+never overlaps)
+- [ ] Both actions navigate; Android back button exits the app from this
+screen
+1.2 Sign Up · Cursor
+Build screen 1.2 Create your account.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=95-207
+FILE: app/(auth)/sign-up.tsx
+LAYOUT: ScreenHeader (back). Title "Create your account". Subtitle "Start
+your journey to
+smarter, more personal styling." Fields: FULL NAME ("Enter your full name"),
+EMAIL ADDRESS
+("Enter your email address", email keyboard, no autocaps), PASSWORD
+(PasswordInput, "Create a
+password"). Primary "Create Account". Divider with "OR". Secondary buttons
+"Continue with Google"
+(Google G icon) and "Continue with Apple" (Apple icon; show only on iOS, or
+on both if Apple
+sign-in is enabled for Android). Consent caption: "By creating an account,
+Page 36 of 89
+
+-- 36 of 89 --
+
+you agree to the
+Terms of Service and Privacy Policy" (both are links opening expo-web-
+browser). Bottom: "Already
+have an account? Log in".
+STATES: inline errors under each field on blur and on submit; show
+PasswordRules under the
+password field once the user starts typing; button loading while the request
+runs; banner
+error if the email is already registered with a "Log in instead" link.
+LOGIC: useSignUp -> on success go to /(auth)/verify?email=...&type=signup.
+OAuth success ->
+skip OTP, go to /(auth)/account-created.
+KEYBOARD: KeyboardAvoidingView + ScrollView; Next moves between fields; Done
+submits.
+DONE WHEN:
+- [ ] Cannot submit with invalid name, email or password
+- [ ] Google and Apple sign in work on a real device
+- [ ] Keyboard never hides the active field or the button
+1.3 Account created · Cursor
+Build screen 1.3 Account created (success).
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=114-256
+FILE: app/(auth)/account-created.tsx
+LAYOUT: Full-height photo of an open wardrobe with pastel clothes
+(assets/images/welcome.jpg)
+fading to white. Centred: "Welcome to" (Cormorant 18), STYLE muse logo, body
+"Your account has
+been created. Let's get started on your style journey." Primary "Done" at the
+bottom.
+LOGIC: set profiles.onboarding_step = 'skin_intro'. Disable Android back.
+NAVIGATION: Done -> router.replace('/(onboarding)/skin-intro').
+DONE WHEN:
+- [ ] Appears after OTP or OAuth sign-up only, never after login
+1.4 Login · Cursor
+Page 37 of 89
+
+-- 37 of 89 --
+
+Build screen 1.4 Welcome back (Login).
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=78-85
+FILE: app/(auth)/login.tsx
+LAYOUT: ScreenHeader (back). Title "Welcome back". Subtitle "Good to see you
+again." EMAIL
+ADDRESS input, PASSWORD input (eye toggle), right-aligned link "Forgot
+password?", primary
+"Log In", "OR" divider, "Continue with Google", "Continue with Apple".
+Bottom: "Don't have an
+account? Sign up".
+STATES: wrong credentials -> error state on both fields + message "Email or
+password is
+incorrect"; unconfirmed email -> resend OTP and open verify screen; loading
+on button.
+LOGIC: useLogin / useOAuth, then route via the session gate (onboarding or
+home).
+NAVIGATION: Forgot password? -> /(auth)/forgot-password (pass the typed
+email). Sign up ->
+/(auth)/sign-up.
+DONE WHEN:
+- [ ] Returning user with finished onboarding lands on Home
+- [ ] User who quit onboarding lands on the exact step they left
+1.5 Forgot password · Cursor
+Build screen 1.5 Forgot password?
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=78-137
+FILE: app/(auth)/forgot-password.tsx
+LAYOUT: ScreenHeader (back). Title "Forgot password?" Subtitle "Enter the
+email address linked
+to your account and we'll send you a verification code." EMAIL ADDRESS input
+(prefilled if
+passed). Primary "Send Code". Bottom link "Back to Log In".
+LOGIC: useSendResetCode. Always show success (do not reveal if the email
+exists), then go to
+/(auth)/verify?email=...&type=recovery.
+DONE WHEN:
+- [ ] Invalid email shows the error state; valid email navigates to verify
+1.6 Verify your email (OTP) · Cursor
+Page 38 of 89
+
+-- 38 of 89 --
+
+Build screen 1.6 Verify your email.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=78-167
+FILE: app/(auth)/verify.tsx (params: email, type = signup | recovery)
+LAYOUT: ScreenHeader (back). Title "Verify your email". Subtitle "We've sent
+a 6-digit
+verification code to:" then the email in bold + "Edit" link. OtpInput (6
+boxes). Helper
+"Didn't receive the code?" + link "Resend Code" + caption "Resend code in
+00:30" countdown.
+Primary "Verify Code" at the bottom (disabled until 6 digits).
+BEHAVIOUR: auto-focus first box; iOS one-time-code autofill (textContentType
+oneTimeCode) and
+Android SMS/email autofill; auto-submit when 6 digits are entered; wrong code
+-> error state +
+"That code isn't right. Try again."; expired -> "Code expired. Resend a new
+one."; Resend is
+disabled during the countdown.
+NAVIGATION: Edit -> back to the previous screen with the email. Success:
+type=signup ->
+/(auth)/account-created; type=recovery -> /(auth)/new-password.
+DONE WHEN:
+- [ ] Paste of a 6-digit code works; backspace across boxes works
+- [ ] Countdown restarts after resend
+1.7 Create a new password · Cursor
+Page 39 of 89
+
+-- 39 of 89 --
+
+Build screen 1.7 Create a new password.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=78-292
+FILE: app/(auth)/new-password.tsx
+LAYOUT: ScreenHeader (back). Title "Create a new password". Subtitle "Choose
+a strong password
+you haven't used before." NEW PASSWORD ("Enter new password"), CONFIRM NEW
+PASSWORD ("Re-enter
+new password"), both with eye toggle. PasswordRules list: At least 8
+characters, One uppercase
+letter, One number, One special character (filled gold dot when met, empty
+grey circle when not).
+Primary "Reset Password" at the bottom.
+STATES: button disabled until all 4 rules pass and both fields match;
+mismatch error under the
+confirm field.
+LOGIC: useResetPassword -> /(auth)/password-changed.
+DONE WHEN:
+- [ ] Rules update live while typing
+1.8 Password changed · Cursor
+Build screen 1.8 Password changed.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=78-353
+FILE: app/(auth)/password-changed.tsx
+LAYOUT: centred round taupe circle (72px) with white check, title "Password
+changed", body
+"Your password has been updated successfully. You can now log in with your
+new password."
+Primary "Go to Login" at the bottom. Check icon scales in (spring) on mount.
+LOGIC: sign out the recovery session. NAVIGATION:
+router.replace('/(auth)/login').
+1.9 Change password (from Settings) · Cursor UI + Claude Code logic
+Page 40 of 89
+
+-- 40 of 89 --
+
+Build screen 1.9 Change password.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=78-376
+FILE: app/profile/change-password.tsx
+LAYOUT: ScreenHeader (back). Title "Change password". Subtitle "Update your
+password to keep
+your account secure." CURRENT PASSWORD, NEW PASSWORD, CONFIRM NEW PASSWORD
+(all with eye
+toggle). PasswordRules list. Primary "Update Password", text button "Cancel"
+under it.
+STATES: wrong current password -> error on that field; new password same as
+current -> error
+"Choose a password you haven't used before"; button disabled until valid.
+LOGIC: useChangePassword. For OAuth-only accounts, hide this screen's entry
+in Edit Profile.
+NAVIGATION: success -> /profile/password-updated; Cancel -> back.
+1.10 Password updated · Cursor
+Build screen 1.10 Password updated.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=78-446
+FILE: app/profile/password-updated.tsx
+LAYOUT: same success layout as 1.8 (reuse a SuccessScreen component): check
+circle, title
+"Password updated", body "Your password has been changed successfully."
+Primary "Done".
+NAVIGATION: Done -> back to Settings (router.dismissTo('/profile/settings')).
+Prompts · Flow 2 — Onboarding and Style DNA
+All onboarding screens share: ScreenHeader with back chevron, a gold eyebrow label, a
+Cormorant title, a grey subtitle, content, and a sticky primary button 24px from the
+bottom. Build a OnboardingScaffold component first (Cursor) and reuse it on 2.1 and
+2.6–2.14. Every Continue saves to stores/onboarding.ts and sets onboarding_step to
+the next screen.
+2.0 Skin analysis backend (Claude Code)
+Page 41 of 89
+
+-- 41 of 89 --
+
+Create supabase/functions/analyze-skin.
+INPUT: { facePath: string } (file in bucket "faces/<uid>/...")
+STEPS: 1) download the image, 2) call callVision with the system prompt
+below, 3) validate,
+4) upsert style_profile, 5) delete the face photo after 24 h (store only the
+result).
+SYSTEM PROMPT: "You are a professional colour analyst. From this face photo,
+judge visible skin
+tone depth (fair, light, medium, tan, deep), undertone (warm, cool, neutral,
+olive), and the
+best seasonal palette (Spring, Summer, Autumn, Winter with a sub-type).
+Ignore background and
+lighting colour casts as much as possible. If the face is not clearly
+visible, too dark, or
+heavily filtered, return quality = 'retake' with a reason. Return JSON only."
+OUTPUT (Zod): {
+quality: 'ok' | 'retake', retake_reason?: string,
+skin_tone: string, 	// e.g. "Medium Warm"
+undertone: 'warm'|'cool'|'neutral'|'olive', undertone_label: string, //
+"Warm Golden"
+undertone_hex: string,
+headline: string, 	// "Earthy, Golden & Radiant"
+description: string, 	// 2-3 sentences
+what_it_means: string[2..3], // short bullets
+season_palette: string, 	// "Warm Autumn" ; season_detail: "Autumn -
+Deep & Warm"
+palette_description: string,
+best_colors: {name, hex, group: 'rich_warm'|'soft_neutral'}[8..14],
+avoid_colors: {name, hex}[2..4],
+best_metal: {name, reason}, second_metal: {name, reason},
+stone_matches: {name, hex}[3..6]
+}
+RETURN the parsed object. Errors: 422 with retake_reason when quality =
+'retake'.
+Also create lib/api/onboarding.ts with useAnalyzeSkin() (upload to
+faces/<uid>/<timestamp>.jpg
+then invoke) and useSaveStyleProfile().
+PRIVACY: add a line to the privacy policy notes in docs that the face photo
+is deleted after
+analysis.
+2.1 Let's find your best colors · Cursor
+Page 42 of 89
+
+-- 42 of 89 --
+
+Build screen 2.1 Skin tone intro.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=144-620
+FILE: app/(onboarding)/skin-intro.tsx
+LAYOUT: eyebrow "SKIN TONE ANALYSIS". Title "Let's find your best colors".
+Subtitle "Take a clear
+photo so we can analyze your skin tone and create your personalized palette."
+Large rounded image
+card (face close-up with small swatch dots in the corner; assets/images/skin-
+intro.jpg). Tips
+card: eyebrow "FOR BEST RESULTS" and 3 bullet rows: "Use natural light — no
+harsh shadows",
+"No filters or heavy makeup", "Keep your face clearly visible". Primary "Take
+Photo" with
+camera icon. Text button "Upload from Gallery" with image icon.
+LOGIC: Take Photo -> usePermission('camera'): granted ->
+/(onboarding)/capture; not asked ->
+/permissions/camera?next=/(onboarding)/capture; denied ->
+/permissions/denied?type=camera.
+Upload from Gallery -> usePermission('photos') then expo-image-picker (single
+image, square
+crop off) -> /(onboarding)/review?uri=...
+DONE WHEN:
+- [ ] Back on this first onboarding screen asks "Leave setup?" and logs out
+if confirmed
+2.2 Allow Camera Access (pre-permission) · Cursor
+This screen is the shared permission screen 9.1. Do not build a second copy:
+route to
+/permissions/camera?next=/(onboarding)/capture. FIGMA (onboarding copy):
+https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-id=544-
+84
+Check that after "Allow" the system prompt appears and, when granted, the
+user lands on capture.
+2.3 Live camera capture · Claude Code (camera) then Cursor (overlay polish)
+Page 43 of 89
+
+-- 43 of 89 --
+
+Build screen 2.3 Capture (face).
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=148-838
+FILE: app/(onboarding)/capture.tsx + components/feature/CameraView.tsx
+(reusable, props:
+facing, overlay: 'face' | 'outfit', onCapture(uri), onPickFromGallery)
+LAYOUT: full-screen camera preview. Top bar: close X (left), title "Capture"
+(centre), flip
+camera (right). Dashed white oval (~260x340) in the centre; outside the oval
+dimmed 35% black.
+Tip pill under the oval: "Position your face in the frame". Bottom dark
+panel: gallery
+thumbnail (left), 72px white shutter ring (centre), flip (right), caption
+"Hold steady for a
+clear capture".
+LOGIC: expo-camera front facing by default; shutter takes picture (quality
+0.8), then
+ImageManipulator resize to max 1080px width, JPEG 0.8, mirror-correct front
+photos. Prevent
+double tap. Optional: use face detection to turn the oval gold when a face is
+centred.
+NAVIGATION: -> /(onboarding)/review?uri=... ; X -> back.
+DONE WHEN:
+- [ ] Works on iOS and Android; no black screen after returning from
+background
+2.4 Review Photo · Cursor
+Build screen 2.4 Review Photo.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=148-1069
+FILE: app/(onboarding)/review.tsx (param uri)
+LAYOUT: ScreenHeader back + centred title "Review Photo". Large rounded photo
+(radius 20) with a
+small dark pill "Looks good!" + sparkle at the bottom centre of the photo.
+Note card with
+sparkle icon: "This photo will be used to analyze your skin tone." Primary
+"Use This Photo",
+text button "Retake" with camera icon.
+LOGIC: Use This Photo -> router.replace('/(onboarding)/analyzing?uri=...').
+Retake -> back.
+Page 44 of 89
+
+-- 44 of 89 --
+
+2.5 Analyzing · Cursor (UI) using useAnalyzeSkin
+Build screen 2.5 Analyzing skin tone.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=148-1138
+FILE: app/(onboarding)/analyzing.tsx
+LAYOUT: header title "Analyzing". Circular photo (180px) with a dashed gold
+rotating ring
+(Reanimated, 6 s per turn). White card: pill "✦ Scanning your coloring...",
+title "Analyzing
+your unique coloring...", caption "This only takes a moment", StepChecklist:
+"Analyzing skin
+tone", "Detecting undertone", "Preparing your palette", "Almost there...",
+ProgressBar,
+caption "Approx. 10 seconds".
+LOGIC: start useAnalyzeSkin on mount. Advance the checklist on a timer (2.5 s
+each) but never
+mark the last step done before the response arrives; when it arrives, finish
+all steps and
+wait 400 ms. Success -> router.replace('/(onboarding)/result'). quality =
+'retake' -> sheet
+with the reason and "Retake Photo". Network/other error -> "Something went
+wrong" + Try Again.
+Block Android back while running.
+2.6 Analysis result (Warm Undertone) · Cursor
+Page 45 of 89
+
+-- 45 of 89 --
+
+Build screen 2.6 Analysis result.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=172-84
+FILE: app/(onboarding)/result.tsx
+DATA: style_profile from the analyze-skin response (all text is dynamic).
+LAYOUT: eyebrow "ANALYSIS RESULT". Large circle (120px) filled with
+undertone_hex and a soft
+shadow. Title "<Undertone> Undertone" (e.g. "Warm Undertone"). Cream card:
+headline
+("Earthy, Golden & Radiant") in Cormorant 20 + description. Section "WHAT
+THIS MEANS" with
+what_it_means bullets (gold dots). Small note card with sparkle: "This
+localized analysis stays
+on-device to tailor suggestions." (change the wording to "Your photo is
+deleted after
+analysis." because analysis runs on the server). Primary "See My Colors".
+NAVIGATION: -> /(onboarding)/palette.
+2.7 Warm Autumn Palette · Cursor
+Build screen 2.7 Personal palette.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=172-492
+FILE: app/(onboarding)/palette.tsx
+LAYOUT: eyebrow "PERSONAL PALETTE". Title "<season_palette> Palette".
+Subtitle =
+palette_description. Group label "RICH & WARM" + wrap row of filled colour
+pills (pill bg =
+colour hex, text white or dark depending on contrast, uppercase Manrope 12,
+e.g. TERRACOTTA,
+BURNT ORANGE, BURGUNDY, MUSTARD, CORAL, WARM GOLD). Group "SOFT & NEUTRAL"
+(OLIVE, DUSTY ROSE,
+SAGE, MAUVE, CREAM, CHOCOLATE). Thin divider. Group "COLORS TO MINIMIZE" with
+outlined pills
+that have a small colour dot (ICY BLUE, STARK WHITE, NEON PINK). Primary
+"Continue".
+LOGIC: compute text colour from luminance. Tapping a pill shows a tooltip
+with the hex.
+NAVIGATION: -> /(onboarding)/metal.
+2.8 Your Best Metal Match · Cursor
+Page 46 of 89
+
+-- 46 of 89 --
+
+Build screen 2.8 Metal recommendation.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=172-809
+FILE: app/(onboarding)/metal.tsx
+LAYOUT: eyebrow "JEWELRY MATCH". Title "Your Best Metal Match". Subtitle "We
+analyzed how light
+reflects against your skin tones to recommend metals that heighten your
+radiance." Big card:
+image (gold necklace on skin, assets/images/metal-gold.jpg or silver variant
+chosen by
+best_metal), name ("Yellow Gold") + gold pill "BEST MATCH", reason text.
+Smaller horizontal card
+for second_metal (thumbnail + name + reason). Primary "Continue".
+LOGIC: keep a map of metal -> image for: Yellow Gold, Rose Gold, Silver &
+Platinum, White
+Gold, Mixed Metals.
+NAVIGATION: -> /(onboarding)/body-shape.
+2.9 Choose Your Shape · Cursor
+Build screen 2.9 Body shape.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=197-1909
+FILE: app/(onboarding)/body-shape.tsx
+LAYOUT: eyebrow "PROPORTIONS". Title "Choose Your Shape". Subtitle "Select
+the silhouette that best
+matches your frame to tailor structural outfits." Grid: 3 cards in row 1
+(Hourglass, Triangle,
+Round) and 2 centred in row 2 (Rectangle, Inverted Triangle). Each card:
+silhouette illustration
+(export SVG/PNG from Figma into assets/body/), label + small shape glyph.
+Selected card: primary
+border 1.5px, cream background, check badge top-right. Primary "Continue"
+(disabled until one
+is selected). Add a small text link "Not sure? See how to tell" opening a
+bottom sheet with one
+line per shape.
+LOGIC: single select -> store.bodyShape.
+NAVIGATION: -> /(onboarding)/location.
+2.10 Set Your Location · Cursor (UI) + Claude Code (weather)
+Page 47 of 89
+
+-- 47 of 89 --
+
+Build screen 2.10 Set Your Location.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=201-2448
+FILE: app/(onboarding)/location.tsx
+BACKEND (Claude Code first): edge function "weather" { lat, lng } -> { city,
+tempNow,
+minToday, maxToday, condition, icon, climateLabel (e.g. "Mild & Humid"),
+styleHint (one line
+from the user's palette + metal, e.g. "We'll suggest breathable light layers
+and warm gold
+accessories.") } using OpenWeather; cache 30 min per city. Also "city-search"
+{ q } -> top 5
+cities with lat/lng (OpenWeather geocoding).
+LAYOUT: eyebrow "WEATHER SYNC". Title "Set Your Location". Subtitle "Tailor
+daily suggestions
+dynamically to local weather patterns and fabrics." Label "YOUR CITY" + input
+with pin icon
+("New York, NY"); typing opens a dropdown of matches (debounce 300 ms); a
+"Use my current
+location" row uses expo-location (ask permission only when tapped). Climate
+card (cream): city
+name (Cormorant 20) + "Current Seasonal Climate" + weather icon circle;
+divider; FORECAST
+"4°C – 12°C" and CLIMATE "Mild & Humid" columns; inner note with sparkle =
+styleHint. Privacy
+line with person icon: "We use your city only to personalize recommendations
+for your climate.
+You can change it anytime." Primary "Continue" (disabled until a city is
+chosen).
+UNITS: °C by default, °F if the device region is US.
+NAVIGATION: save city, lat, lng -> /(onboarding)/dress-code.
+2.11 What's your dress code? · Cursor
+Page 48 of 89
+
+-- 48 of 89 --
+
+Build screen 2.11 Dress code.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=205-2779
+FILE: app/(onboarding)/dress-code.tsx
+LAYOUT: eyebrow "DAILY LIFESTYLE". Title "What's your dress code?" Subtitle
+"This helps us
+recommend outfits that fit your daily lifestyle." 5 option cards (icon square
+left, title,
+description, round check right):
+Corporate / Office - Structured tailoring, classic professional wear
+Casual / WFH - Comfortable, clean, easily put-together looks
+Creative / Freelance - Expressive, trendy, or smart-casual mixes
+Student - Functional, casual, and cost-conscious basics
+Active / On-the-go - Performance fabrics, sporty utility, comfort
+Selected: primary border + filled check. Multi-select, max 2 (show a toast if
+a third is
+tapped). Primary "Continue" disabled until at least one is selected.
+NAVIGATION: save dress_code[] -> /(onboarding)/style-personality.
+2.12 What's your style personality? · Cursor
+Build screen 2.12 Style personality.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=215-3045
+FILE: app/(onboarding)/style-personality.tsx
+LAYOUT: eyebrow "YOUR AESTHETIC". Title "What's your style personality?"
+Subtitle "Choose the
+aesthetic that resonates most with you." 2-column grid of 8 photo tiles
+(aspect ~1.3, radius
+12): Classic, Minimalist, Trendy, Bohemian, Streetwear, Elegant, Sporty,
+Romantic. Each tile:
+photo (assets/styles/*.jpg), dark bottom gradient, white label bottom-left,
+round check
+bottom-right. Selected: white border + filled check. Multi-select 1 to 3.
+Primary "Reveal My
+Style".
+NAVIGATION: save style_vibes[] -> /(onboarding)/creating-dna.
+2.13 Creating your Style DNA · Cursor + Claude Code (save)
+Page 49 of 89
+
+-- 49 of 89 --
+
+Build screen 2.13 Creating your Style DNA.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=218-3184
+FILE: app/(onboarding)/creating-dna.tsx
+LAYOUT: eyebrow "AI CLOTHING ENGINE". Title "Creating your Style DNA..."
+Subtitle "A personalized
+snapshot of what makes your style uniquely yours." ProgressRing (200px, gold
+stroke) around the
+user's face photo with the % in the centre. StepChecklist: "Analyzing your
+color palette",
+"Understanding your lifestyle", "Matching your style personality", "Building
+your
+recommendations", "Finalizing your Style DNA".
+LOGIC (Claude Code): call useSaveStyleProfile with the full onboarding store
+(body_shape,
+city, lat, lng, dress_code, style_vibes + skin results) and compute
+style_archetype with a
+small edge function "style-archetype" (returns e.g. "Classic with Romantic
+accents"). Animate
+0 -> 100% over ~4 s, but hold at 90% until the save succeeds. Set
+onboarding_step = 'dna'.
+NAVIGATION: router.replace('/(onboarding)/style-dna').
+2.14 Your Style DNA · Cursor
+Build screen 2.14 Your Style DNA.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=218-3324
+FILE: app/(onboarding)/style-dna.tsx + components/feature/StyleDnaCard.tsx
+(reused in Profile)
+LAYOUT: eyebrow "AI CLOTHING ENGINE". Title "Your Style DNA". Subtitle "A
+personalized snapshot
+of what makes your style uniquely yours." One bordered card with rows
+separated by hairlines,
+each row = 40px round visual + small uppercase label + value:
+SKIN TONE (swatch) "Medium Warm"
+UNDERTONE (swatch) "Warm Golden"
+SEASONAL PALETTE (texture image) "Autumn — Deep & Warm" + 6 small colour
+dots
+BODY SHAPE (shape glyph) "Hourglass"
+STYLE ARCHETYPE (icon) "Classic with Romantic accents"
+RECOMMENDED METAL (photo) "Yellow Gold"
+STONE COMPATIBILITY: row of 5 colour circles with names (Diamond, Ruby,
+Page 50 of 89
+
+-- 50 of 89 --
+
+Amber, Citrine, Pearl)
+Primary "Start Styling Me".
+LOGIC: set onboarding_step = 'done'. Then ask for notifications via
+/permissions/notifications
+?next=/(tabs)/home (only if not asked before).
+NAVIGATION: router.replace to home. Home shows the first-wardrobe progress
+card (Flow 3).
+DONE WHEN:
+- [ ] Killing the app on any onboarding screen and reopening resumes the same
+screen with
+previous answers kept
+Prompts · Flow 3 — Home and first wardrobe build
+3.0 Outfit tagging + remix backend (Claude Code)
+Create supabase/functions/tag-outfit.
+INPUT: { photoPath: string, purpose: 'first' | 'daily' | 'single_item',
+date?: string }
+STEPS:
+1. Call callVision with system prompt: "You are a fashion cataloguer. List
+every clearly visible
+clothing item, bag, shoe and jewellery piece the person is wearing (or
+that lies in a flat
+lay). For each give category (top, bottom, dress, outerwear, activewear,
+bag, shoes,
+jewellery), subcategory (e.g. blazer, wide-leg trousers, hoops), a short
+name ("Tailored
+Blazer"), a one-line description, main colors as {name, hex} (max 3),
+pattern (solid,
+striped, checked, floral, printed, other), fabric guess, silhouette,
+occasions (work,
+casual, formal, date, weekend, gym, travel), seasons, and a bounding box
+[x,y,w,h] in 0-1
+image coordinates. Also return a one-sentence outfit summary. Return JSON
+only." Zod-validate.
+2. For each item: crop the box from the original (with 6% padding), remove
+background
+(remove.bg API or our rembg service; make the provider swappable in
+_shared/cutout.ts), save
+to items/<uid>/<itemId>.png.
+3. Dedupe: compare with existing wardrobe_items of the same subcategory using
+Page 51 of 89
+
+-- 51 of 89 --
+
+colour distance +
+an embedding of name+description (pgvector); similarity > 0.9 -> link the
+existing item
+instead of creating a new one.
+4. Insert outfit_logs {date, photo_url, detected_item_ids, ai_summary} for
+purposes first/daily;
+for single_item only create the wardrobe item.
+5. Return { logId, items: [{id, name, category, colors, pattern, isNew,
+cutoutUrl}],
+progress: {uploaded, target: FIRST_UPLOAD_TARGET} }.
+Stream progress to the app with Supabase Realtime on a row in a "jobs" table:
+steps category,
+color, print, fabric, silhouette, cutouts (the app shows these as a
+checklist).
+Create supabase/functions/generate-remix (runs as a background job).
+INPUT: { count: 25 } or { newItemId, count: 4 }.
+Ask the model for N distinct outfits using ONLY owned item ids, balanced
+across occasions
+(Casual, Work, Date, Weekend), respecting palette, metal and body shape.
+OUTPUT per look:
+{title (e.g. "City Neutrals Remix"), short_items_line ("cream knit & tailored
+wool pants"),
+description, occasion, item_ids, source_outfit_numbers}. Insert into looks
+with source='remix'.
+Build each look's cover with the FlatLay composition rendered server-side (or
+render the
+collage in the app; decide and tell me). Mark the job done and send a push
+"25 New Looks Ready"
+with data.route '/upload/remix-ready'.
+Hooks: useUploadOutfit(), useUploadProgress(), useJob(jobId),
+useRemixLooks(filter),
+useLook(id), useSavedLooks().
+Constant FIRST_UPLOAD_TARGET = 15 in lib/constants.ts.
+3.1 Home · Cursor + Claude Code (useHome hook)
+Build screen 3.1 Home (tab).
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=272-1478
+FILE: app/(tabs)/home.tsx
+DATA (Claude Code: lib/api/home.ts useHome()): profile (first name, avatar),
+weather, today's
+Page 52 of 89
+
+-- 52 of 89 --
+
+look (if any), upload progress (outfit_logs count vs FIRST_UPLOAD_TARGET),
+30-day progress
+(distinct logged days in the last 30), unread notifications count.
+LAYOUT (scroll, tab bar visible):
+- Header row: round avatar 44px, "Good Morning," (caption; Afternoon after
+12:00, Evening after
+17:00) and first name in Cormorant 20 below; bell icon right with a dot
+when unread > 0.
+- Weather card (cream, radius 16): sun/condition icon, "28°" Cormorant 40,
+city under it;
+vertical divider; right side advice text ("Clear skies, great for dressing
+up!") + tiny gold
+caption "A BRIGHTER YOU, TODAY".
+- Today's Look card (radius 20, ~360 tall): full photo/cover, dark gradient
+bottom, gold eyebrow
+"TODAY'S LOOK", title ("Autumn Classic", Cormorant 28 white), row of 4 item
+thumbnails (48px,
+white rounded squares), link "View Full Look →".
+- "Your 30 Day Progress" card: title + green pill "ON TRACK" (amber "FALLING
+BEHIND" if < 50% of
+expected days), shirt icon square, "18/30" Cormorant 32 + "Days completed",
+ProgressBar,
+caption "Keep logging outfits to unlock new combinations."
+STATE B (uploaded < FIRST_UPLOAD_TARGET): replace the Today's Look card with
+a "Build your
+wardrobe" card: "Upload 15 outfits to unlock 25 personalised looks",
+ProgressRing "3/15",
+primary "Add Outfit Photo" -> /upload/first.
+Pull to refresh. Skeletons while loading.
+NAVIGATION: avatar -> profile tab; bell -> /profile/notifications; Today's
+Look card ->
+/look/today.
+3.2 Add Your Outfit Photo · Cursor
+Page 53 of 89
+
+-- 53 of 89 --
+
+Build screen 3.2 Add Your Outfit Photo.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=272-1610
+FILE: app/upload/first.tsx
+LAYOUT: header back (left) + close X (right). Title "Add Your Outfit Photo".
+Subtitle "Take a
+new photo or upload from your gallery. Aim for clear, full outfit photos in
+good lighting."
+Illustration: 3 tilted polaroid photos with the middle one captioned in
+script "Your style"
+(export as one image). Primary "Take Photo" (camera icon), text button
+"Upload from Gallery"
+(image icon).
+LOGIC: camera via usePermission('camera') -> /upload/camera?flow=first.
+Gallery: allow
+multi-select up to (target - uploaded) images -> each goes through preview +
+upload in a queue.
+X -> back to Home (progress is saved).
+3.3 Camera view (outfit) · Cursor (reuse CameraView)
+Build screen 3.3 Camera view for outfits.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=272-1717
+FILE: app/upload/camera.tsx (param flow = first | daily | item)
+Use components/feature/CameraView with overlay 'outfit': back camera by
+default, top pill
+"Position your full outfit inside the frame", close X top-right, bottom panel
+with gallery
+thumbnail (last photo), shutter, flip, and mode switch "PHOTO" / "PORTRAIT"
+(Portrait = 3:4
+crop with a soft background blur if supported, else just 3:4). Add a 3-second
+self-timer toggle
+icon so users can take mirror-free full-body photos.
+NAVIGATION: capture -> /upload/preview?uri=...&flow=...
+3.4 Does this look good? · Cursor
+Page 54 of 89
+
+-- 54 of 89 --
+
+Build screen 3.4 Photo preview.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=272-1906
+FILE: app/upload/preview.tsx
+LAYOUT: header back + X. Photo card (radius 20, 4:5). Title "Does this look
+good?" Subtitle
+"Make sure your full outfit is visible and clean." Primary "Use This Photo".
+Text button
+"Retake" (camera icon).
+LOGIC: Use This Photo -> resize to 1600px max, upload to
+outfits/<uid>/<date>-<n>.jpg,
+call useUploadOutfit({purpose: flow}) and router.replace('/upload/adding?
+jobId=...').
+3.5 Adding to your collection · Cursor
+Build screen 3.5 Adding to collection.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=272-2098
+FILE: app/upload/adding.tsx
+LAYOUT: header X. Centre: stacked polaroid of the uploaded photo with a small
+gold "↑ UPLOADING"
+label, gentle floating animation. Title "Adding to your collection..."
+Caption "This won't take
+long." 3-dot pager-style loading indicator.
+LOGIC: useJob(jobId) via Realtime. Done ->
+router.replace('/upload/progress'). If the AI
+finds no clothing -> sheet "We couldn't see an outfit. Try a full-body photo
+in good light."
++ Retake. Timeout 60 s -> keep the job running in the background and go to
+progress with a
+"still processing" badge on that thumbnail.
+3.6 Great, keep going! · Cursor
+Page 55 of 89
+
+-- 55 of 89 --
+
+Build screen 3.6 Upload progress.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=272-2279
+FILE: app/upload/progress.tsx
+LAYOUT: header back + X. Title "Great, keep going!" Subtitle "Upload 15
+outfit photos to generate
+25 new looks for you." ProgressRing (160px, gold arc) with "3 / 15" Cormorant
+32 and caption
+"OUTFITS UPLOADED". Label "UPLOADED OUTFITS" + horizontal row of thumbnails
+(56px, radius 8)
+followed by a dashed "+" box (gold) and faded empty boxes. Primary "Add
+Another Photo". Text
+button "I'll do this later".
+LOGIC: tap a thumbnail -> sheet with detected items for that photo (and
+Delete photo). When
+uploaded == target -> router.replace('/upload/complete').
+NAVIGATION: Add Another Photo -> /upload/first; later -> Home.
+3.7 You're All Set! · Cursor
+Build screen 3.7 Upload complete.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=272-2534
+FILE: app/upload/complete.tsx
+LAYOUT: header back + X. Gift box illustration with gold sparkle lines
+(Lottie or PNG + scale
+animation). Title "You're All Set!" Green caption "15 OUTFITS UPLOADED
+SUCCESSFULLY". Body "We're
+now creating 20 new looks using your Style DNA." (fix the number to match the
+remix count: 25).
+Row of 5 detected item cut-outs. Refresh/spinner icon + caption "Preparing
+your personalized
+looks..."
+LOGIC: start generate-remix({count: 25}) once (idempotent); watch the job;
+when done ->
+router.replace('/upload/remix-ready'). User can leave; a push arrives when
+ready.
+3.8 25 New Looks Ready · Cursor
+Page 56 of 89
+
+-- 56 of 89 --
+
+Build screen 3.8 Remix unlock.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=291-2769
+FILE: app/upload/remix-ready.tsx
+LAYOUT: header back + X. Open gift illustration with sparkles. Gold eyebrow
+"REMIX COMPLETE".
+Title "25 New Looks Ready". Body "We've created 25 fresh new outfit
+combinations using your
+verified style DNA and closet items." Primary "See My Looks".
+NAVIGATION: -> router.replace('/(tabs)/looks').
+3.9 Your Outfits Are Ready (Looks tab) · Cursor
+Build screen 3.9 Looks feed.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=291-2842
+FILE: app/(tabs)/looks.tsx
+LAYOUT: header back + X only when opened right after the remix (param
+fromRemix); as a tab, no
+back. Title "Your Outfits Are Ready!" (as a tab: "Your Looks"). Subtitle
+"We've analyzed your
+wardrobe and created 25 new looks just for you." SegmentedChips: All, Casual,
+Work, Date,
+Weekend (active = dark filled). 2-column grid (gap 12) of LookCard: image
+(radius 12, 1:1.1),
+title Cormorant 15, short_items_line caption (1 line, ellipsis), heart icon
+right.
+Add a top-right "Saved" icon -> /look/saved.
+LOGIC: useRemixLooks(filter) with infinite scroll; heart -> useToggleSaveLook
+(optimistic).
+Empty state when the user has no looks: "Upload outfits to get looks" ->
+/upload/first.
+NAVIGATION: card -> /look/[id].
+3.10 Look detail (City Neutrals Remix) · Cursor
+Page 57 of 89
+
+-- 57 of 89 --
+
+Build screen 3.10 Look detail.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=291-3475
+FILE: app/look/[id].tsx
+LAYOUT: header back + X. Large FlatLay image (radius 20). Title ("City
+Neutrals Remix",
+Cormorant 24). Description ("A modern, polished look using pieces from your
+wardrobe - styled
+in a fresh new way."). Gold eyebrow "SOURCES FROM YOUR CLOSET" + horizontal
+row of item tiles
+(64px image, name, caption "From outfit #12"). Primary "Save My Look"
+(becomes "Saved ✓" and
+secondary style when saved). Add secondary "Wear Today" which sets it as
+today's look.
+NAVIGATION: item tile -> /wardrobe/item/[id].
+3.11 Saved Looks · Cursor
+Build screen 3.11 Saved Looks.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=291-3817
+FILE: app/look/saved.tsx
+LAYOUT: header back + centred "Saved Looks". Gold eyebrow "YOUR COLLECTION".
+Title "Your
+Favorites (6 of 25)" (saved count of total). Subtitle "These remixes have
+been added directly to
+your capsule planner." Same 2-column LookCard grid with filled hearts.
+Unsaving removes the card
+with a fade and a Toast "Removed from favorites" + Undo.
+Empty: "No saved looks yet. Tap the heart on any look to save it."
+Prompts · Flow 4 — 7 AM Today's Look
+Build Flow 3 (wardrobe upload) before this flow if you want real data; with the seed user
+you can build it first.
+4.0 Daily look engine + 7 AM push (Claude Code)
+Create supabase/functions/daily-look.
+INPUT: { date?: 'YYYY-MM-DD', occasion?: string, excludeLookIds?: string[],
+mode: 'daily' |
+'alternate' | 'occasion' }
+Page 58 of 89
+
+-- 58 of 89 --
+
+STEPS:
+1. usage.checkAndIncrement(user, 'suggestions'); over the limit -> 402
+{code:'LIMIT', limit:3}.
+The automatic 7 AM look does NOT count; alternate and occasion looks do.
+2. Load style_profile, wardrobe_items (not deleted), weather for the user's
+city, dress_code,
+the last 7 days of looks and outfit_logs (to avoid repeating items worn in
+the last 3 days).
+3. Ask the model (text only, send items as compact JSON: id, category,
+subcategory, colors,
+material, occasion, season) with this system prompt: "You are a personal
+stylist. Build ONE
+complete outfit using ONLY the item ids provided. Rules: respect the
+user's best colours and
+avoid colours, body shape guidance, dress code / occasion, today's
+weather; include top +
+bottom (or a dress), shoes, and a bag if available; add jewellery in the
+user's best metal if
+they own any, otherwise recommend the metal in the tip; do not repeat
+items worn in the last
+3 days; do not repeat an excluded look. Return JSON only."
+4. OUTPUT (Zod): { title: string (2-3 words, e.g. "Autumn Classic"),
+item_ids: string[],
+slots: {outfit: string[], bag?: string, shoes?: string, jewellery?:
+string[]},
+color_accent: string[3..4] (hex), styling_tip: string (<= 90 chars),
+advice: string (one
+sentence, used on Alternate), reason: string }. Reject if any id is not in
+the wardrobe.
+5. Insert into looks (source = mode, status = 'suggested', weather_snapshot)
+and return the look
+with signed image URLs of the items.
+If the wardrobe has fewer than 1 top + 1 bottom/dress + 1 shoes, return 409
+{code:'WARDROBE_TOO_SMALL'}.
+Create supabase/functions/send-daily-look, scheduled every 15 minutes with
+pg_cron. For every
+user where notification_prefs.daily_look = true and local time (from profile
+timezone) is within
+the current 15-minute window of daily_look_time and no daily look exists for
+today: call the
+daily-look logic, insert a notification row (type 'look', title "Your Daily
+Look is Ready", body
+Page 59 of 89
+
+-- 59 of 89 --
+
+"A new outfit was curated based on today's weather and your calendar."), and
+send an Expo push
+with data.route = '/look/today'. Save the device timezone in profiles on
+every app start.
+Add hooks in lib/api/looks.ts: useTodayLook(), useGenerateLook(),
+useMarkWorn(lookId),
+useToggleSaveLook(lookId).
+4.1 Today's Look · Cursor
+Build screen 4.1 Today's Look.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=319-6
+FILE: app/look/today.tsx (scrollable; frame is 1038 tall)
+DATA: useTodayLook(); if none exists yet today, call
+useGenerateLook({mode:'daily'}).
+LAYOUT: ScreenHeader back. Title "Today's Look" (Cormorant 28, centred).
+Subtitle "Styled for You
+• Mon, Apr 22" (formatted today's date). Hero card (radius 20, cream bg):
+look cover image (a
+collage of the item cut-outs laid out as a flat-lay on cream; build
+components/feature/
+FlatLay.tsx that positions up to 6 cut-outs), heart icon top-left (toggle
+save), script text
+"Look Good / Do Good" top-right (use a script font such as Great Vibes or an
+exported PNG).
+Card grid below (radius 12, border):
+row 1: "Outfit" card (2/3 width) showing the outfit item cut-outs side by
+side; "Bag" card (1/3).
+row 2: "Shoes" card (1/2); "Color Accent" card (1/2) with 4 colour circles
+from color_accent.
+row 3: Weather mini card (icon + "72°F" + "Partly cloudy") ; "Styling Tip"
+card (title +
+styling_tip).
+Buttons at the bottom: primary "Wear this Look" (left half) and secondary
+"Try Another Look"
+(right half), then text link "Change Occasion".
+STATES: skeleton loaders while generating ("Styling your look...");
+WARDROBE_TOO_SMALL ->
+EmptyState "Add a few more pieces" with button to /upload/first; 402 LIMIT ->
+upgrade sheet.
+LOGIC: tapping an item card -> /wardrobe/item/[id]. Wear this Look ->
+useMarkWorn -> /look/finalized.
+Page 60 of 89
+
+-- 60 of 89 --
+
+Try Another Look -> /look/alternate. Change Occasion -> /look/occasion.
+DONE WHEN:
+- [ ] Look shows only items from my wardrobe and the right weather
+- [ ] Heart state persists after reopening
+4.2 Alternate Look · Cursor
+Build screen 4.2 Alternate Look.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=327-165
+FILE: app/look/alternate.tsx
+DATA: useGenerateLook({mode:'alternate', excludeLookIds:[todayLookId,
+...shownIds]}).
+LAYOUT: ScreenHeader back. Title "Alternate Look". Subtitle "A different take
+for your day."
+Large FlatLay card (radius 20, ~4:5). Advice card (cream, lightbulb icon)
+with look.advice (e.g.
+"Same vibe, different feel. Polished and modern."). Primary "Use This
+Instead".
+STATES: loading skeleton; 402 LIMIT -> upgrade sheet showing "You've used 3
+of 3 looks today".
+Add a small "Show another" text button that generates again (counts toward
+the limit).
+LOGIC: Use This Instead -> set this look as today's look (status 'suggested',
+replaces the 7 AM
+one), then router.replace('/look/today').
+4.3 Change the Occasion · Cursor
+Page 61 of 89
+
+-- 61 of 89 --
+
+Build screen 4.3 Change the Occasion.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=327-262
+FILE: app/look/occasion.tsx
+LAYOUT: ScreenHeader back. Title "Change the Occasion". Subtitle "Get a new
+look for a different
+moment." Radio list of cream rows (radius 12, 60px high): icon square + label
++ radio on the
+right: Job Interview (briefcase), First Date (heart), Wedding Guest (dress),
+Girls' Night (wine
+glass), Gym (dumbbell), Work Presentation (monitor). Add a last row "Travel"
+(suitcase) and
+"Other..." that opens a text field, because the brief mentions travel and
+events.
+Primary "Generate Look" (disabled until one is selected).
+LOGIC: useGenerateLook({mode:'occasion', occasion}) with button loading;
+success ->
+router.replace('/look/today?lookId=...') showing the occasion as a chip under
+the subtitle.
+4.4 Look Finalized · Cursor
+Build screen 4.4 Look Finalized.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=372-2000
+FILE: app/look/finalized.tsx (param lookId, optional image)
+LAYOUT: ScreenHeader back. Taupe check circle (72px). Title "Look Finalized!"
+Subtitle "You're all
+set. Have a great day!" Illustration: soft cream circles with the script text
+"Own your style",
+small gold stars and a heart line drawing (export as one SVG from Figma).
+Divider line with
+centred caption "Same outfit. A more confident you." Primary "Back to Home".
+LOGIC: confetti-free, subtle scale-in of the check. Schedule a local reminder
+at 8 PM: "Log
+today's outfit to keep your streak" (only if style streak reminders are on).
+NAVIGATION: Back to Home -> router.dismissTo('/(tabs)/home').
+Prompts · Flow 5 — Daily upload and photo journal
+5.0 Compare, streak and weekly report backend (Claude Code)
+Page 62 of 89
+
+-- 62 of 89 --
+
+1) Streak: after tag-outfit succeeds with purpose 'daily', recompute
+profiles.streak_days =
+consecutive local days with an outfit_log ending today (or yesterday if
+today not yet
+logged). One log per day: a second upload the same day replaces the first
+after asking.
+On streaks 3, 7, 12, 30 insert a notification "Style Streak: N Days!".
+2) supabase/functions/compare-log { logId } -> loads the log's detected items
+and that day's
+suggested/worn look. Prompt: "Compare what the user wore with their
+palette, body shape and
+the suggested look. Give: a one-line compliment-style description of what
+they wore; one
+styling insight about their habits (based on the last 30 logs); and ONE
+improved look using
+only their wardrobe that keeps the same vibe." OUTPUT: {wore_description,
+insight_title,
+insight_body, matched: boolean, suggested: {title, description, item_ids},
+more_like_this:
+lookIds[3]}. Save suggested as a look (source 'compare'). Cache: run once
+per log.
+3) supabase/functions/weekly-report, pg_cron every hour; for users whose
+local time is Sunday
+18:00 build last Monday-Sunday: looks_created, items_added, days_logged,
+wear_match_pct
+(logged days where worn items overlap the suggested look >= 60%),
+top_colors (hex + %),
+most_worn items (top 3), unused_items (owned > 30 days, never worn), and 3
+insights from
+the model ("You reached for neutrals 5 of 7 days..."). Basic users get the
+numbers + 1
+insight; Pro gets all insights and the "unused items" section. Insert
+weekly_reports, a
+notification "Your Weekly Style Recap" ("You created 5 new looks and added
+2 items this
+week.") and push with route '/report/[id]'.
+Hooks: useDailyUpload(), useJournalMonth(yyyyMM), useLog(id),
+useCompareLog(id),
+useWeeklyReport(id), useLatestWeeklyReport().
+5.1 Add Today's Outfit (empty) · Cursor
+Page 63 of 89
+
+-- 63 of 89 --
+
+Build screen 5.1 Add Today's Outfit.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=339-493
+FILE: app/upload/daily.tsx (opened by the centre camera button)
+LAYOUT: header back. Title "Add Today's Outfit". Subtitle "Capture what you
+wore today to build
+your style story." Large dashed upload box (radius 16, ~4:5, light grey bg)
+with a picture
+icon in the middle; tapping it opens an action sheet (Camera / Photo
+Library). Caption "Full
+body or flat lay. Works best in good lighting." Two secondary buttons side by
+side: "Camera"
+(camera icon) and "Photo Library" (image icon). Primary "Upload Photo"
+disabled (40% opacity).
+If the user already logged today: banner "You already logged today. Uploading
+again will
+replace it."
+If uploads < FIRST_UPLOAD_TARGET: redirect to /upload/first instead.
+5.2 Camera view · Cursor
+Reuse /upload/camera?flow=daily (built in 3.3).
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=339-614
+Check that after capture it returns to /upload/daily with the photo filled
+(5.3), not to the
+first-upload preview.
+5.3 Add Today's Outfit (filled) · Cursor
+Update app/upload/daily.tsx for the filled state.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=339-675
+The dashed box shows the chosen photo (cover, radius 16) with a small "x" to
+clear it. Camera /
+Photo Library buttons stay (they replace the photo). Primary "Upload Photo"
+enabled.
+LOGIC: upload, call useDailyUpload -> router.replace('/upload/analyzing?
+jobId=...').
+5.4 Analyzing Your Outfit · Cursor
+Page 64 of 89
+
+-- 64 of 89 --
+
+Build screen 5.4 Analyzing Your Outfit.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=339-760
+FILE: app/upload/analyzing.tsx
+LAYOUT: header back. Title "Analyzing Your Outfit". Subtitle "Our AI is
+identifying the pieces,
+colors, and details..." Circular photo (200px) inside a gold ProgressRing.
+Caption "Finding
+fashion details..." + percentage "68%" (Cormorant 24). Card with 5 rows (tag
+icon + label +
+status at right): Category, Color, Print, Fabric, Silhouette. Status: green
+filled check when
+done, gold outlined circle for the current step, light grey circle for
+pending. Caption
+"This may take a few seconds. We're analyzing your style with care."
+LOGIC: subscribe to the job via Realtime; map steps to rows and % (each step
+= 20%). Done ->
+router.replace('/upload/logged?logId=...'). Errors as in 3.5.
+5.5 Outfit Logged! · Cursor
+Build screen 5.5 Outfit Logged.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=339-872
+FILE: app/upload/logged.tsx
+LAYOUT: header back. Taupe check circle. Title "Outfit Logged!" Body "Your
+outfit has been added
+to your photo journal and wardrobe." Section title "Detected Items (3)". List
+of item rows
+(card, 56px cut-out, name "Blazer", caption "Beige · Solid"); new items get a
+small gold "NEW"
+pill; each row has an edit pencil to fix wrong tags (opens a sheet with name,
+category,
+colour). Primary "View Progress". Text button "Done".
+Show a Toast "Style streak: 5 days" if the streak increased.
+NAVIGATION: View Progress -> /journal; Done -> Home.
+5.6 Photo journal calendar · Cursor
+Page 65 of 89
+
+-- 65 of 89 --
+
+Build screen 5.6 Photo journal.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=350-1056
+FILE: app/journal/index.tsx
+LAYOUT: header back. Month switcher: left/right chevrons in small round
+buttons around "April
+2024" (Cormorant 18). Cream rounded panel with weekday labels Sun-Sat and a
+7-column grid of
+tall day cells (~44x60, radius 10): logged days show the outfit photo cropped
+as cover with
+the day number on top; other days show the number on white; today = dark
+round badge on the
+day number. Caption "Tap any logged date to view your outfit details." Tab
+bar visible.
+LOGIC: useJournalMonth; swipe left/right changes month; cannot go past the
+current month.
+NAVIGATION: logged day -> /journal/[logId]. Empty day in the past -> sheet
+"Nothing logged.
+Add a photo for this day?" (allows backfilling up to 7 days).
+5.7 Log detail (date) · Cursor
+Page 66 of 89
+
+-- 66 of 89 --
+
+Build screen 5.7 Log detail.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=359-1547
+FILE: app/journal/[logId].tsx
+DATA: useLog(id) + useCompareLog(id) (runs once, cached).
+LAYOUT (scroll): header back. Title date "Apr 22, 2026" (Cormorant 24) +
+weekday caption
+"Monday". Full outfit photo (radius 16). wore_description ("A clean,
+sophisticated outfit with
+timeless neutrals. Effortless and polished!"). Section "Detected Items (5)"
+with a horizontal row
+of item tiles (cut-out, name, colour caption). Section "AI Suggested Look" +
+link "View Full
+Look" on the right. Card: look thumbnail, title "A similar polished look",
+body "A refined take
+on your style with classic pieces from your wardrobe.", dark small button
+"View Suggested Look
+→". Show weather of that day (temp + condition) as a small chip under the
+date.
+NAVIGATION: View Suggested Look -> /journal/[logId]/suggested; item tile ->
+item detail.
+5.8 Suggested Look · Cursor
+Build screen 5.8 AI Suggested Look.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=366-1761
+FILE: app/journal/[logId]/suggested.tsx
+LAYOUT (scroll): header back. Title "Suggested Look". Subtitle "A refined
+take on your Apr 22 look
+with pieces from your wardrobe." Look image (radius 16). Description. "Outfit
+Pieces (5)" +
+gold "FROM YOUR CLOSET" on the right, row of item tiles with colour captions.
+Styling Insight
+card (gold border, sparkle icon): insight_title + insight_body ("You often
+lean towards neutral
+tones. This look keeps your signature style while adding a more polished,
+elevated feel.").
+"More Like This" + row of 3 look photos. Primary "Try This Look".
+LOGIC: Try This Look -> set as today's or tomorrow's look (sheet: "Wear
+today" / "Plan for
+tomorrow") -> /look/finalized.
+Page 67 of 89
+
+-- 67 of 89 --
+
+5.9 Look Finalized (journal) · Cursor
+Reuse app/look/finalized.tsx with an image prop.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=372-1907
+This variant shows the look image (flat-lay, radius 16) under the subtitle,
+then the script
+"Own your style" and the divider caption "Same outfit. A more confident you."
+Primary "Back to
+Home". Check that both variants render from the same component.
+5.10 Weekly Style Report (not in Figma yet) · Cursor
+Build screen 5.10 Weekly Style Report in the same visual language (no Figma
+frame yet).
+FILE: app/report/[id].tsx ; also reachable from Profile > Style Report and
+the notification.
+LAYOUT: header back. Eyebrow "WEEKLY STYLE RECAP". Title "Your week in
+style". Caption date range
+"Apr 15 – Apr 21". Stat row of 3 cream cards: Looks created, Items added,
+Days logged.
+Big card "Suggestion match": ProgressRing with wear_match_pct + line "You
+wore 4 of 7
+suggested looks". "Your colours this week": horizontal stacked bar of
+top_colors with names
+and %. "Most worn": 3 item tiles with times worn. "Insights": numbered list
+of insights (Basic:
+first one + a blurred block with "Unlock full insights" -> paywall). Pro
+only: "Pieces you
+haven't worn" row with a "Style this" button that generates a look using that
+item.
+Primary "Plan next week's looks" -> /(tabs)/looks.
+Add a "Past reports" link listing previous weeks.
+Prompts · Flow 6 — Wardrobe
+6.0 Wardrobe data (Claude Code)
+Page 68 of 89
+
+-- 68 of 89 --
+
+Create lib/api/wardrobe.ts: useWardrobeSummary() -> {apparelCount,
+apparelPreview[4],
+bagsShoesCount, bagsShoesPreview[4], jewelleryCount, jewelleryPreview[4],
+gapsCount};
+useItems({group: 'apparel'|'bags_shoes'|'jewellery', category?}) with
+infinite paging (30 per
+page, newest first); useItem(id); useUpdateItem(id, patch); useDeleteItem(id)
+= soft delete
+(deleted_at = now) with optimistic removal; useRestoreItem(id); a nightly
+cron hard-deletes
+items soft-deleted > 1 day and their storage files. Category groups:
+apparel = top, bottom, dress, outerwear, activewear; bags_shoes = bag, shoes;
+jewellery = earrings, necklace, ring, bracelet, watch, other_accessory.
+Also add worn_count and last_worn_at to wardrobe_items, updated from
+outfit_logs.
+6.1 My Wardrobe · Cursor
+Page 69 of 89
+
+-- 69 of 89 --
+
+Build screen 6.1 My Wardrobe (tab).
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=380-57
+FILE: app/(tabs)/wardrobe.tsx
+LAYOUT (scroll, tab bar visible): Title "My Wardrobe" (left-aligned,
+Cormorant 28). Subtitle
+"Everything you own, organized in one place." Category card "Apparel"
+(Cormorant 20) + caption
+"24 items detected" + round chevron button top-right + row of 4 square item
+thumbnails (radius
+8, light grey bg). Same card "Bags & Shoes" + "10 saved items". NEW third
+card "Jewellery &
+Accessories" (same design). Insights card (cream, radius 16): gold eyebrow
+"SMARTER STYLE
+AWAITS", sparkle + title "Wardrobe Insights", caption "AI-powered analysis of
+what you own.",
+inner row with hanger icon, "2 wardrobe gaps identified", caption "Add the
+right pieces to unlock
+more outfit combinations.", small dark button "View Insights →"; collage
+image on the right with
+the script "Build a more versatile you". Footer script caption between lines:
+"A more stylish
+you, starts with what you already have." Add a floating "+" button (bottom-
+right above the tab
+bar) -> add single item (6.9).
+LOGIC: Basic plan -> Insights card shows a lock badge and the button reads
+"Unlock with Pro" ->
+paywall (8.7).
+NAVIGATION: Apparel -> /wardrobe/apparel; Bags & Shoes -> /wardrobe/bags-
+shoes; Jewellery ->
+/wardrobe/jewellery; View Insights -> /wardrobe/insights.
+6.2 Apparel · Cursor
+Page 70 of 89
+
+-- 70 of 89 --
+
+Build screen 6.2 Apparel grid + a reusable ItemGrid screen.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=383-279
+FILE: components/feature/ItemGridScreen.tsx (props: title, group, chips[])
+and
+app/wardrobe/apparel.tsx using it.
+LAYOUT: header back. Centred title "Apparel" (Cormorant 28). SegmentedChips
+(horizontal scroll):
+All, Tops, Bottoms, Dresses, Activewear (+ Outerwear). Bordered rounded
+container with caption
+"24 items detected" (count for the active chip) and a 3-column grid of square
+tiles (radius 10,
+#F4F4F4 bg, item cut-out centred with 10% padding). Long-press a tile ->
+context menu: View,
+Edit, Delete.
+LOGIC: FlatList numColumns 3, onEndReached paging, pull to refresh, skeleton
+tiles.
+NAVIGATION: tile -> /wardrobe/item/[id].
+Empty -> 6.7.
+6.3 Bags & Shoes · Cursor
+Build screen 6.3 Bags & Shoes.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=383-529
+FILE: app/wardrobe/bags-shoes.tsx using ItemGridScreen with chips All, Bags,
+Shoes and caption
+"9 items detected". Nothing else new.
+6.4 Item Details · Cursor
+Page 71 of 89
+
+-- 71 of 89 --
+
+Build screen 6.4 Item Details.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=408-322
+FILE: app/wardrobe/item/[id].tsx
+LAYOUT: header back + centred "Item Details". Large image card (radius 16,
+light grey bg, cut-out
+centred). Title "Tailored Blazer" (Cormorant 24). Description "A sharp,
+structured blazer for
+any occasion." Detail rows with hairline dividers, label left (grey) and
+value right: Category
+"Outerwear > Blazer", Colors (row of colour dots, first one with a ring),
+Material "Wool
+Blend", Occasion "Work / Formal", Added on "Mar 12, 2026". Add rows: Worn "6
+times", Last worn
+"Apr 20". Add a top-right "Edit" text button -> edit mode (fields become
+inputs/chips, Save).
+Add a secondary button "Style this item" -> generates a look built around it
+(counts toward
+the daily limit). Primary-style "Delete" button with trash icon at the
+bottom.
+NAVIGATION: Delete -> opens 6.5 sheet.
+6.5 Delete confirmation · Cursor
+Build the delete sheet (state of 6.4).
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=408-390
+Use ConfirmSheet: dim the screen 40%; sheet with handle, red trash icon in a
+light red circle,
+title "Are you sure you want to delete this item?" (Cormorant 22, centred),
+body "This item will
+be permanently removed from your wardrobe.", buttons "Cancel" (secondary) and
+"Delete" (red
+filled) side by side.
+LOGIC: Delete -> useDeleteItem (soft) -> router.back() and show the toast on
+the grid (6.6).
+If the item is used in saved looks, add a line: "It's part of 3 saved looks."
+6.6 Item removed toast · Cursor
+Page 72 of 89
+
+-- 72 of 89 --
+
+Implement the grid state after delete.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=408-148
+Toast at the bottom of the grid: dark pill, white check circle, "Item removed
+from your
+wardrobe", underlined "Undo" on the right; auto-hide after 5 s. Undo ->
+useRestoreItem and the
+tile animates back into place. Use a global toast provider so any screen can
+show it.
+6.7 Empty state · Cursor
+Build the empty state for ItemGridScreen.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=408-522
+Chips stay visible. Centre: hanger line illustration in a soft cream cloud
+with sparkles (SVG
+from Figma). Title "No items here yet" (Cormorant 24). Body "Add items to
+build your wardrobe and
+get better style suggestions." Primary "+ Add Item" -> 6.9 with the active
+category preselected.
+Show it per chip (e.g. "No dresses yet").
+6.8 Jewellery & Accessories (new, not in Figma) · Cursor
+Build app/wardrobe/jewellery.tsx with ItemGridScreen: title "Jewellery",
+chips All, Earrings,
+Necklaces, Rings, Bracelets, Watches. Each tile shows a small metal tag (Gold
+/ Silver / Rose
+Gold) under the image. In item detail for jewellery show Metal and Stone
+instead of Material,
+and a line "Matches your best metal ✓" when metal = style_profile.best_metal.
+6.9 Add single item (new, reuses upload screens) · Cursor + Claude Code
+Page 73 of 89
+
+-- 73 of 89 --
+
+Create app/wardrobe/add.tsx: same layout as 5.1 but title "Add an Item",
+subtitle "Photograph
+one piece on a plain background or pick a photo.", plus a category chip row
+(optional hint for
+the AI). Upload -> tag-outfit with purpose 'single_item' -> confirmation
+screen listing the
+detected item with editable name/category/colours -> "Save to Wardrobe". If
+the photo has
+several items, let the user tick which ones to keep. Afterwards, for Pro
+users, call
+generate-remix({newItemId, count: 4}) and show 7.4.
+Prompts · Flow 7 — Wardrobe Insights and Smart Buy (Pro)
+7.0 Gaps, shopping and price alerts (Claude Code)
+Page 74 of 89
+
+-- 74 of 89 --
+
+1) supabase/functions/wardrobe-gaps (Pro only, else 402). Prompt: "Given this
+wardrobe, palette,
+best metal, body shape and dress code, find up to 3 missing pieces that
+would create the most
+new outfits with items already owned. For each: name, category, colour
+(choose from the
+user's best colours) {name, hex}, unlocks_count (count real combinations
+you can build with
+owned item ids), 3 reasons {title, body} like 'Completes 8 more outfits',
+'Adds polish to
+casual looks', 'Works across all seasons', and the example outfit
+item_ids." Save to
+wardrobe_gaps; refresh weekly or when 5+ items were added. Notify
+"Wardrobe Gap Found".
+2) supabase/functions/shop-item { gapId | query } -> search a shopping API
+(SerpApi Google
+Shopping; country from the user's city, currency INR for India) for "
+<colour> <name>
+women/men" and return up to 6 offers {retailer, title, price, currency,
+url, image}. Rank
+by colour match and rating. Cache 12 h. Add affiliate parameters later in
+one place.
+3) Wishlist hooks: useWishlist(), useAddToWishlist(offer),
+useRemoveFromWishlist(id),
+useMarkPurchased(ids[]) -> creates wardrobe_items (source 'purchase',
+image from the offer,
+then run background removal) and returns the new item ids.
+4) Cron "price-check" daily: re-query each wishlist item; if price dropped >=
+5% insert a
+notification "Price Drop Alert" ("Warm Ivory Blazer is now $149 at ASOS
+(was $179).") and
+push, if the user enabled price_drop.
+All of this behind <ProGate feature="smart_buy">.
+7.1 Wardrobe Insight · Cursor
+Page 75 of 89
+
+-- 75 of 89 --
+
+Build screen 7.1 Wardrobe Insight.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=425-800
+FILE: app/wardrobe/insights.tsx
+LAYOUT: header back. Title "Wardrobe Insight" (left, Cormorant 28). Subtitle
+"1 key item can unlock
+even more looks for you." Big grey card (radius 20): pill "Missing Piece"
+top-left; product image
+of the gap item (use the first shop offer image, or a generic illustration by
+category); white
+inner caption card with name "Warm Ivory Tailored Blazer" (Cormorant 20) and
+a colour dot +
+"Warm Ivory #F5F4ED". Section "Why It Matters" with 3 rows (round icon + bold
+title + body):
+Completes 8 more outfits / Adds polish to casual looks / Works across all
+seasons. Primary "Shop
+This Item".
+If there are 2-3 gaps, make the big card a horizontal pager with dots.
+NAVIGATION: Shop This Item -> /wardrobe/shop/[gapId].
+7.2 Shop This Item · Cursor
+Build screen 7.2 Shop This Item.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=433-1127
+FILE: app/wardrobe/shop/[gapId].tsx
+LAYOUT: header back. Title "Shop This Item". Subtitle "Compare prices from
+your favorite
+retailers." List of offer cards (radius 14, border): product thumbnail 64px,
+retailer name
+(Cormorant 17, e.g. Nordstrom), product title (caption), price (Manrope
+SemiBold 16), round
+chevron button right. Each card also has a small heart to save it. Footer
+caption "Save this item
+for later or shop now a/;t your favourite retailer." Primary "Save To
+Wishlist" (saves the
+cheapest offer, or the hearted ones).
+LOGIC: card / chevron -> expo-web-browser openBrowserAsync(url). Loading
+skeleton cards; no
+results -> "No offers right now. We'll alert you when we find one."
+NAVIGATION: after saving -> Toast "Saved to wishlist" with "View" ->
+/wardrobe/wishlist.
+Page 76 of 89
+
+-- 76 of 89 --
+
+7.3 My Wishlist · Cursor
+Build screen 7.3 My Wishlist.
+'.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=438-41
+FILE: app/wardrobe/wishlist.tsx (also from Profile > My Wishlist)
+LAYOUT: header back. Title "My Wishlist". Subtitle "Save items you love for
+later." Cards (radius
+14): select circle on the left, image 90x110, name (Cormorant 17), brand
+(gold caption), "$298 ·
+Size 8 · Ivory", one-line description, up to 3 tag pills (Versatile,
+Workwear, Timeless), heart
+top-right (tap = remove with Undo toast). Selected card: cream background +
+primary border +
+filled check. Caption with bag icon: "Select a purchased item to add it to
+your wardrobe."
+Primary "I Bought This" (disabled until one is selected).
+Show a small red "Price dropped" pill when the price fell since saving.
+LOGIC: I Bought This -> useMarkPurchased(selected) -> /wardrobe/new-item?
+ids=...
+7.4 New Item Added · Cursor
+Build screen 7.4 New Item Added.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=438-641
+FILE: app/wardrobe/new-item.tsx
+LAYOUT: header back. Taupe check circle with small gold sparkles/hearts
+around it (animate in).
+Title "New Item Added". Body "You've unlocked 8 more outfit combinations with
+your Warm Ivory
+Blazer." Row of 4 tall look photos with uppercase captions: CASUAL CHIC, DATE
+NIGHT, WORK READY,
+WEEKEND EASY. Primary "See Your New Looks".
+LOGIC: on mount call generate-remix({newItemId, count: 4}); show skeleton
+tiles until ready.
+NAVIGATION: -> /(tabs)/looks filtered to looks containing the new item.
+Prompts · Flow 8 — Profile, settings and subscription
+8.0 Subscription and account backend (Claude Code)
+Page 77 of 89
+
+-- 77 of 89 --
+
+1) RevenueCat: configure react-native-purchases with platform keys, identify
+the user with the
+Supabase user id after login, log out on sign-out. Products:
+stylemuse_pro_monthly ($4.99),
+stylemuse_pro_yearly ($39.99); entitlement "pro"; offering "default". Tell
+me exactly what to
+create in App Store Connect, Google Play Console and the RevenueCat
+dashboard.
+2) RevenueCat webhook -> edge function "revenuecat-webhook" that sets
+profiles.plan = 'pro' or
+'basic' and plan_expires_at (server is the source of truth for limits).
+3) lib/api/plan.ts: usePlan() -> {plan, isPro, expiresAt, offerings,
+purchase(pkgId),
+restore()}; <ProGate feature> component that renders children for Pro,
+otherwise a locked
+preview + button opening the paywall sheet (8.8); a global
+openPaywall(reason) helper used by
+the 402 handler.
+4) Edge function "delete-account": deletes storage folders for the user in
+all buckets, all rows
+(cascade), the auth user, and tells RevenueCat to delete the subscriber;
+app then signs out.
+5) lib/api/profile.ts: useProfile(), useUpdateProfile(), useUploadAvatar(),
+useProfileStats() -> {items, looksCreated, streakDays},
+useNotifications(filter),
+useMarkRead(), useNotificationPrefs(), useUpdateNotificationPrefs(),
+useUpdateStylePrefs().
+8.1 Profile · Cursor
+Page 78 of 89
+
+-- 78 of 89 --
+
+Build screen 8.1 Profile (tab).
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=457-1682
+FILE: app/(tabs)/profile.tsx
+LAYOUT: centred title "Profile". Avatar 88px with a thin gold ring, name
+"Sarah Cooper"
+(Cormorant 26), small outlined pill button "Edit Profile". Three stat cards
+in a row (cream,
+radius 12): "142" Items, "48" Looks Created, "12 Days" Style Streak. Menu
+ListRows (icon in a
+light square, label, chevron): Style Preferences, Saved Looks, My Wishlist,
+Notifications,
+Settings, About StyleMuse. Add "Style DNA" and "Weekly Reports" rows after
+Style Preferences.
+Log Out row in red with logout icon (confirm sheet "Log out of StyleMuse?").
+If plan is basic,
+show a slim cream banner above the menu: "Upgrade to Pro — unlimited looks &
+Smart Buy" ->
+8.7. Tab bar visible.
+NAVIGATION: Edit Profile -> /profile/edit; Style Preferences ->
+/profile/style; Saved Looks ->
+/look/saved; My Wishlist -> /wardrobe/wishlist (Pro gate); Notifications ->
+/profile/notifications; Settings -> /profile/settings; About ->
+/profile/about.
+8.2 Edit Profile · Cursor
+Page 79 of 89
+
+-- 79 of 89 --
+
+Build screen 8.2 Edit Profile.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=473-116
+FILE: app/profile/edit.tsx
+LAYOUT: header back + centred "Edit Profile". Avatar 88px with a small dark
+camera badge (tap ->
+sheet: Take Photo / Choose from Library / Remove). Underlined fields (label
+small caps above,
+Cormorant value, hairline below): FULL NAME, EMAIL, LOCATION (opens the city
+search from 2.10),
+PASSWORD "******" with link "Change" on the right (-> 1.9; hidden for
+Google/Apple-only
+accounts). Primary "Update Profile" (disabled until something changed).
+LOGIC: email change -> Supabase sends a confirmation; show info text "Check
+your new inbox to
+confirm." City change -> update lat/lng + timezone.
+8.3 Style Preferences · Cursor
+Build screen 8.3 Style Preferences.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=473-289
+FILE: app/profile/style.tsx
+LAYOUT: header back + centred "Style Preferences". Section "Style Vibe"
+(Cormorant 18) + wrap of
+chips (selected = dark filled, white text): Minimalist, Classic, Bohemian,
+Streetwear, Elegant
+(+ Trendy, Sporty, Romantic to match onboarding). Hairline. "Body Shape"
+chips with small glyph
+icons: Hourglass, Round, Rectangle, Triangle, Inverted Triangle (single
+select). Hairline.
+"Color Palette": row of 6 colour circles from best_colors (selected
+favourites get a ring;
+tapping toggles a favourite). Add rows: "Dress code" (chips from 2.11),
+"Retake skin scan" link
+-> /(onboarding)/skin-intro?mode=retake (returns here after). Primary "Save
+Preferences".
+LOGIC: useUpdateStylePrefs; invalidate today's look cache so the next
+suggestion uses new prefs.
+8.4 Notifications · Cursor
+Page 80 of 89
+
+-- 80 of 89 --
+
+Build screen 8.4 Notifications.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=473-631
+FILE: app/profile/notifications.tsx
+LAYOUT: header back + centred "Notifications". Chips: All, Looks, Shopping,
+Insight. List rows:
+round cream icon (sparkle for look, magnifier for gap, badge for streak, tag
+for price drop,
+calendar for occasion mode, trend arrow for weekly recap), bold Cormorant
+title, time-ago in gold
+caption on the right ("2 min ago", "1 hour ago", "Yesterday"), 2-line body.
+Unread rows have a
+subtle cream background. Tab bar visible.
+LOGIC: useNotifications(filter) paged; tapping marks read and opens
+data.route; "Mark all as read"
+text button in the header right; swipe left to delete. Empty: "You're all
+caught up."
+8.5 Notification Preferences · Cursor
+Page 81 of 89
+
+-- 81 of 89 --
+
+Build screen 8.5 Notifications Preferences.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=473-884
+FILE: app/profile/notification-prefs.tsx
+LAYOUT: header back. Title "Notifications Preferences", subtitle "Control
+what you want to
+receive." Section label (gold caps) "DAILY STYLING": row "7 AM Daily Look"
+with clock icon,
+caption "Get your outfit suggestion every morning at 7:00 AM", time pill
+"7:00 AM" on the right
+(tap -> time picker; caption and title update to the chosen time). Toggle
+rows: Daily Look
+Suggestions ("Get curated outfits every morning"), Weather-Based
+Recommendations ("Adapts
+suggestions to real-time climate"). "WARDROBE UPDATES": New Item Added
+Confirmation, Wardrobe
+Insights & Gap Reports, Style Streak Reminders, Price Drop Alerts, Wishlist
+Updates, Smart Buy
+Recommendations (each with its caption from Figma). "APP UPDATES": New
+Features & Tips, Weekly
+Style Recap. Toggles use the dark taupe track when on.
+LOGIC: save each toggle immediately (optimistic) with
+useUpdateNotificationPrefs. If OS
+notification permission is off, show a top banner "Notifications are off in
+Settings" with
+"Turn on" -> Linking.openSettings().
+8.6 Settings · Cursor
+Page 82 of 89
+
+-- 82 of 89 --
+
+Build screen 8.6 Settings.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=473-1126
+FILE: app/profile/settings.tsx
+LAYOUT: header back + centred title "Settings", subtitle "Manage app
+preferences." Gold section
+labels and ListRows (icon, title, caption, chevron):
+ACCOUNT SETTINGS: Account & Subscription ("Manage plan, details, and
+membership"), Edit Profile
+("Update name, email, and body type bio").
+PREFERENCES: Style Preferences ("Your preferred colors, vibes, and brands"),
+Notification
+Preferences ("Daily look reminders, price drop alerts").
+SUPPORT & LEGAL: Help & Support ("FAQs, guides, and customer support
+channels"), Privacy Policy
+("How we handle your generated outfit data"), Terms of Service ("StyleMuse
+application rules and
+policies").
+OTHER: Rate StyleMuse ("Love the app? Let us know on the Store"), Share with
+Friends ("Invite
+friends to get premium insights"), App Version (right text "v2.1.0" from
+expo-constants).
+LOGIC: Rate -> expo-store-review; Share -> Share.share with the store link;
+Help -> mailto or a
+web FAQ; legal -> expo-web-browser.
+8.7 Account & Subscription · Cursor
+Page 83 of 89
+
+-- 83 of 89 --
+
+Build screen 8.7 Account & Subscription.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=495-32
+FILE: app/profile/subscription.tsx
+LAYOUT: header back. User row: avatar 48px, name (Cormorant 18), email
+caption. Gold label
+"CURRENT PLAN". Bordered card: "StyleMuse Basic" (Cormorant 20) + small pill
+"FREE PLAN"; check
+rows: 3 daily outfit suggestions, Basic wardrobe management, Limited style
+insights. Gold label
+"PREMIUM UNLOCK BENEFITS" + cream card with check rows: Unlimited daily
+outfit suggestions,
+Advanced wardrobe analytics & combos, Smart Buy shopping recommendations,
+Priority personal style
+support. Gold label "CHOOSE YOUR PLAN": two selectable cards side by side -
+MONTHLY "$4.99 /
+Month" "Billed Monthly"; YEARLY "$39.99 / Year" "Billed Yearly" with a gold
+"BEST VALUE" tag
+on its top border (selected = gold border + filled radio). Primary "Upgrade
+to pro" (disabled
+until a plan is picked). Add text link "Restore Purchases" and a legal
+caption (auto-renew,
+cancel anytime in store settings, Terms + Privacy links) - required by Apple.
+Red text button
+"Delete Account" -> ConfirmSheet with typed confirmation "DELETE".
+LOGIC: prices must come from RevenueCat offerings (localised, e.g. INR), not
+hard-coded. Pro
+users see "StyleMuse Pro", renewal date and "Manage subscription" (opens the
+store page)
+instead of the plan picker. Purchase success -> confetti-free success sheet
+"Welcome to Pro".
+8.8 Paywall sheet (new, reuses 8.7 content) · Cursor
+Create components/feature/PaywallSheet.tsx opened by openPaywall(reason).
+Shows a reason line at
+the top ("You've used 3 of 3 looks today" / "Smart Buy is a Pro feature" /
+"Unlock full weekly
+insights"), the premium benefits card, the two plan cards and the Upgrade
+button, plus Restore
+Purchases. Same logic as 8.7.
+Page 84 of 89
+
+-- 84 of 89 --
+
+8.9 About StyleMuse (new) · Cursor
+Create app/profile/about.tsx: logo, one paragraph about the app, version,
+links to Privacy
+Policy, Terms, and contact email. Simple, same styles as Settings.
+Prompts · Flow 9 — Permission states
+Build this flow early (right after Flow 1), because onboarding and uploads depend on it.
+9.0 Permission logic (Claude Code)
+Create lib/permissions.ts with usePermission(type: 'camera' | 'photos' |
+'notifications') ->
+{status: 'granted' | 'undetermined' | 'denied' | 'limited', request(),
+openSettings()} using
+expo-camera, expo-image-picker (media library) and expo-notifications. Add
+ensurePermission(type, next): granted -> router.push(next); undetermined ->
+router.push(`/permissions/${type}?next=${next}`); denied (canAskAgain false)
+->
+router.push(`/permissions/denied?type=${type}&next=${next}`). Re-check status
+when the app returns
+to the foreground (AppState) so the denied screen continues automatically
+after the user enables
+access in Settings. After notification permission is granted, get the Expo
+push token and save it
+in push_tokens with platform and device timezone. Add the iOS usage strings
+in app.json:
+NSCameraUsageDescription, NSPhotoLibraryUsageDescription (use the body texts
+from 9.1 and 9.2).
+All 4 screens share components/feature/PermissionScreen.tsx (illustration,
+title, body, primary,
+text button, optional children).
+9.1 Allow Camera Access · Cursor
+Page 85 of 89
+
+-- 85 of 89 --
+
+Build screen 9.1 Camera permission.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=514-7
+FILE: app/permissions/camera.tsx (param next)
+LAYOUT: header back. Two large soft cream circles in the background (top-
+right and left). Centre:
+round photo (blurred woman) inside a thin gold ring with a white outlined
+circle and a white
+camera icon on top. Title "Allow Camera Access" (Cormorant 26). Body "We use
+your camera to help
+you scan your items, capture outfits, and receive real-time style
+recommendations." Primary
+"Allow". Text button "Not now".
+LOGIC: Allow -> request(); granted -> router.replace(next); denied ->
+router.replace(denied
+screen). Not now -> back.
+9.2 Allow Photo Library Access · Cursor
+Build screen 9.2 Photo library permission.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=514-300
+FILE: app/permissions/photos.tsx (param next)
+Same PermissionScreen with the illustration of a rounded app-icon-like tile
+holding a 3x3 grid of
+fashion photos. Title "Allow Photo Library Access". Body "Let us access your
+gallery so you can
+upload outfits, save looks, and build your wardrobe." Primary "Allow", text
+"Not now".
+LOGIC: on iOS 'limited' access counts as granted (the picker still works).
+9.3 Stay on Track (notifications) · Cursor
+Page 86 of 89
+
+-- 86 of 89 --
+
+Build screen 9.3 Notification permission.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=514-1000
+FILE: app/permissions/notifications.tsx (param next)
+PermissionScreen with the round wardrobe photo and a white bell icon. Title
+"Stay on Track". Body
+"Allow notifications to sync with your 7 AM look, style tips, and weekly
+recap to stay on top of
+your wardrobe." Preview card (cream, radius 12): clock icon, "7:00 AM" bold,
+"Your daily look is
+ready!". Primary "Allow Notifications". Text "Not now".
+LOGIC: shown once after Style DNA (2.14); never again automatically if
+dismissed, but Home shows
+a small dismissible card "Turn on your 7 AM look" after 3 days. Granted ->
+save push token ->
+router.replace(next).
+9.4 Camera Access Needed (denied) · Cursor
+Build screen 9.4 Permission denied.
+FIGMA: https://www.figma.com/design/tbysiodiN4q1Il5wDQC1JP/Styling-app?node-
+id=514-740
+FILE: app/permissions/denied.tsx (params type, next)
+PermissionScreen with the camera illustration plus a red "!" badge on top of
+the gold ring.
+Title "Camera Access Needed" (or "Photo Access Needed" / "Notifications Are
+Off" by type). Body
+"Please enable it in your device settings to continue scanning outfits and
+outfit captures."
+Cream card "How to enable:" with gear icon and numbered steps; iOS: 1 Open
+Settings, 2 Tap
+Privacy & Security, 3 Select Camera, 4 Turn on access for StyleMuse. Android:
+1 Open Settings,
+2 Apps, 3 StyleMuse, 4 Permissions > Camera > Allow. (Figma says "AI Daily
+Styling"; use the
+real app name.) Primary "Go to Settings" -> Linking.openSettings(). Text "Ask
+Later" -> back.
+LOGIC: when the app returns to the foreground and status is granted ->
+router.replace(next).
+Page 87 of 89
+
+-- 87 of 89 --
+
+Final check prompt (Claude Code, after all flows)
+Read docs/BUILD.md. Go through every screen ID (1.1 to 9.4 plus 5.10, 6.8,
+6.9, 8.8, 8.9) and
+check in the codebase that: the route file exists; all navigation targets
+exist; every button
+has an action; loading, error and empty states are handled; no hard-coded
+colours or fonts; all
+Supabase calls go through lib/api hooks; Pro features are wrapped in ProGate
+and enforced on the
+server; text matches Figma. Produce a table of screen -> status (done /
+missing / issue) and fix
+every issue you can. List anything I must test by hand on a real device.
+Testing and launch checklist
+Open questions for you
+Every screen checked against its Figma frame on a small (iPhone SE) and a large
+phone
+Skin scan tested on 10+ faces across light and deep skin tones, in daylight and indoor
+light; results feel right
+Outfit tagging tested on full-body photos, mirror selfies and flat lays; wrong tags can
+be edited
+Daily look only uses items the user owns, respects the palette and metal, and changes
+with weather
+7 AM push arrives at local time after a timezone change and after the app is killed
+Basic limit: 4th suggestion of the day shows the upgrade sheet; Pro has no limit
+RevenueCat sandbox purchase, renewal, cancel and Restore Purchases all work
+Permission denied paths (camera, photos, notifications) never dead-end
+Offline: wardrobe and journal still open from cache; uploads retry when back online
+Delete Account removes all rows and photos; Privacy Policy and Terms links live
+App Store: camera and photo usage strings, privacy manifest, face data disclosure
+(skin scan), screenshots
+Play Store: data safety form, content rating, closed testing track
+15 or 25 outfit uploads before the first remix unlock?
+Page 88 of 89
+
+-- 88 of 89 --
+
+Weekly report screen and jewellery wardro be screens still need designs
+Which AI vision provider (cost per call drives the 3-per-day free limit)
+Shopping source for Smart Buy: SerpApi Google Shopping or affiliate programmes
+(Amazon, Myntra, Nykaa) for an India launch
+Prices in INR for India (the designs show USD)
+Page 89 of 89
+
+-- 89 of 89 --
+

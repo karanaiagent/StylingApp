@@ -1,0 +1,18 @@
+# Supabase CLI — Edge Functions
+# Link project: npx supabase link --project-ref <YOUR_REF>
+# Deploy:      npx supabase functions deploy --use-api
+
+[functions.analyze-skin]
+verify_jwt = true
+
+[functions.tag-outfit]
+verify_jwt = true
+
+[functions.generate-remix]
+verify_jwt = true
+
+[functions.daily-look]
+verify_jwt = true
+
+[functions.wardrobe-gaps]
+verify_jwt = true

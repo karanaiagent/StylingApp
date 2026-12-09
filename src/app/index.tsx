@@ -1,98 +1,60 @@
-import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Redirect } from 'expo-router';
+import { useEffect, useState } from 'react';
 
-import { AnimatedIcon } from '@/components/animated-icon';
-import { HintRow } from '@/components/hint-row';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { syncOnboardingToCloud } from '@/lib/api/user-data';
+import { useAuthStore } from '@/stores/auth';
+import { STEP_ROUTES, useOnboardingStore } from '@/stores/onboarding';
 
-function getDevMenuHint() {
-  if (Platform.OS === 'web') {
-    return <ThemedText type="small">use browser devtools</ThemedText>;
-  }
-  if (Device.isDevice) {
-    return (
-      <ThemedText type="small">
-        shake device or press <ThemedText type="code">m</ThemedText> in terminal
-      </ThemedText>
-    );
-  }
-  const shortcut = Platform.OS === 'android' ? 'cmd+m (or ctrl+m)' : 'cmd+d';
-  return (
-    <ThemedText type="small">
-      press <ThemedText type="code">{shortcut}</ThemedText>
-    </ThemedText>
+export default function Index() {
+  const step = useOnboardingStore((s) => s.step);
+  const scanMode = useOnboardingStore((s) => s.scanMode);
+  const styleArchetype = useOnboardingStore((s) => s.styleArchetype);
+  const bodyShape = useOnboardingStore((s) => s.bodyShape);
+  const dressCodes = useOnboardingStore((s) => s.dressCodes);
+  const styleVibes = useOnboardingStore((s) => s.styleVibes);
+  const isLoggedIn = useAuthStore((s) => s.isLoggedIn);
+  const authHydrated = useAuthStore((s) => s.hasHydrated);
+  const [ready, setReady] = useState(false);
+
+  const hasCompletedStyleDna = Boolean(
+    styleArchetype || (bodyShape && dressCodes.length && styleVibes.length),
   );
+
+  useEffect(() => {
+    // Wait a tick so zustand persist can hydrate
+    const id = setTimeout(() => setReady(true), 50);
+    return () => clearTimeout(id);
+  }, []);
+
+  // Repair: completed DNA stuck on skin_intro after a wiped/cancelled retake.
+  useEffect(() => {
+    if (!ready || !authHydrated || !isLoggedIn) return;
+    if (scanMode === 'retake') return;
+    if (step !== 'done' && hasCompletedStyleDna) {
+      useOnboardingStore.setState({ step: 'done', scanMode: 'onboarding' });
+      void syncOnboardingToCloud();
+    }
+  }, [ready, authHydrated, isLoggedIn, scanMode, step, hasCompletedStyleDna]);
+
+  if (!ready || !authHydrated) return null;
+
+  if (!isLoggedIn) {
+    return <Redirect href="/(auth)/splash" />;
+  }
+
+  // Mid-retake: resume the skin-scan screens only.
+  if (scanMode === 'retake') {
+    const href = step === 'done' ? '/(onboarding)/skin-intro' : STEP_ROUTES[step];
+    return <Redirect href={href as any} />;
+  }
+
+  if (step === 'done' || hasCompletedStyleDna) {
+    return <Redirect href="/(tabs)/home" />;
+  }
+
+  if (step !== 'skin_intro') {
+    return <Redirect href={STEP_ROUTES[step] as any} />;
+  }
+
+  return <Redirect href="/(onboarding)/skin-intro" />;
 }
-
-export default function HomeScreen() {
-  return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ThemedView style={styles.heroSection}>
-          <AnimatedIcon />
-          <ThemedText type="title" style={styles.title}>
-            Welcome to&nbsp;Expo
-          </ThemedText>
-        </ThemedView>
-
-        <ThemedText type="code" style={styles.code}>
-          get started
-        </ThemedText>
-
-        <ThemedView type="backgroundElement" style={styles.stepContainer}>
-          <HintRow
-            title="Try editing"
-            hint={<ThemedText type="code">src/app/index.tsx</ThemedText>}
-          />
-          <HintRow title="Dev tools" hint={getDevMenuHint()} />
-          <HintRow
-            title="Fresh start"
-            hint={<ThemedText type="code">npm run reset-project</ThemedText>}
-          />
-        </ThemedView>
-
-        {Platform.OS === 'web' && <WebBadge />}
-      </SafeAreaView>
-    </ThemedView>
-  );
-}
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    justifyContent: 'center',
-    flexDirection: 'row',
-  },
-  safeArea: {
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
-    maxWidth: MaxContentWidth,
-  },
-  heroSection: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
-  },
-  title: {
-    textAlign: 'center',
-  },
-  code: {
-    textTransform: 'uppercase',
-  },
-  stepContainer: {
-    gap: Spacing.three,
-    alignSelf: 'stretch',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
-    borderRadius: Spacing.four,
-  },
-});
