@@ -144,13 +144,10 @@ function delay(ms: number) {
 }
 
 function stripHeavyUris(uri: string, outfitId: string) {
+  // Always persist stable refs — absolute file:// paths break when the app
+  // container UUID changes on mobile (Expo Go updates / reinstalls).
   if (!uri) return wardrobeImageRef(outfitId);
-  if (uri.startsWith('data:') || uri.startsWith('blob:')) return wardrobeImageRef(outfitId);
   if (isWardrobeImageRef(uri)) return uri;
-  // Keep compact native/remote paths only.
-  if (uri.startsWith('file://') || uri.startsWith('http://') || uri.startsWith('https://')) {
-    return uri;
-  }
   return wardrobeImageRef(outfitId);
 }
 

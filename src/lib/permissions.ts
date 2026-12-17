@@ -1,10 +1,40 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, Linking, Platform } from 'react-native';
+import * as Application from 'expo-application';
+import Constants from 'expo-constants';
+import * as IntentLauncher from 'expo-intent-launcher';
+import * as ExpoLinking from 'expo-linking';
 import * as ImagePicker from 'expo-image-picker';
 import { router, type Href } from 'expo-router';
 
+import { showAlert } from '@/lib/alert';
+
 export type PermissionType = 'camera' | 'photos' | 'notifications';
 export type PermissionStatus = 'granted' | 'undetermined' | 'denied' | 'limited';
+
+const FLAG_ACTIVITY_NEW_TASK = 268435456;
+
+/** Expo Go hosts the experience — open that package's settings, not a missing app id. */
+function androidSettingsPackage() {
+  if (Constants.appOwnership === 'expo') return 'host.exp.exponent';
+  return (
+    Application.applicationId ||
+    Constants.expoConfig?.android?.package ||
+    'host.exp.exponent'
+  );
+}
+
+async function tryOpen(label: string, action: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await action();
+    return true;
+  } catch (error) {
+    if (__DEV__) {
+      console.warn(`[permissions] openSettings via ${label} failed:`, error);
+    }
+    return false;
+  }
+}
 
 async function getNotificationsModule() {
   try {
@@ -89,8 +119,93 @@ export async function ensurePermission(type: PermissionType, next: string) {
   return status;
 }
 
-export function openSettings() {
-  return Linking.openSettings();
+/**
+ * Open the OS app-settings screen so the user can enable a denied permission.
+ * Prefer Android IntentLauncher first — RN `openSettings()` often no-ops or rejects in Expo Go.
+ */
+export async function openSettings(): Promise<void> {
+  if (Platform.OS === 'web') {
+    showAlert(
+      'Use Expo Go on your phone',
+      'System Settings can’t be opened from the browser. Open this project in the Expo Go app, then allow notifications there.',
+    );
+    return;
+  }
+
+  if (Platform.OS === 'android') {
+    const pkg = androidSettingsPackage();
+
+    // 1) App notification settings (best for the 7 AM reminder flow)
+    if (
+      await tryOpen('APP_NOTIFICATION_SETTINGS', () =>
+        IntentLauncher.startActivityAsync(IntentLauncher.ActivityAction.APP_NOTIFICATION_SETTINGS, {
+          extra: {
+            'android.provider.extra.APP_PACKAGE': pkg,
+            app_package: pkg,
+          },
+          flags: FLAG_ACTIVITY_NEW_TASK,
+        }),
+      )
+    ) {
+      return;
+    }
+
+    // 2) App details (Permissions list)
+    if (
+      await tryOpen('APPLICATION_DETAILS_SETTINGS', () =>
+        IntentLauncher.startActivityAsync(
+          IntentLauncher.ActivityAction.APPLICATION_DETAILS_SETTINGS,
+          {
+            data: `package:${pkg}`,
+            flags: FLAG_ACTIVITY_NEW_TASK,
+          },
+        ),
+      )
+    ) {
+      return;
+    }
+
+    // 3) RN / Expo helpers
+    if (await tryOpen('ExpoLinking.openSettings', () => ExpoLinking.openSettings())) return;
+    if (await tryOpen('Linking.openSettings', () => Linking.openSettings())) return;
+
+    if (
+      await tryOpen('sendIntent APP_NOTIFICATION_SETTINGS', () =>
+        Linking.sendIntent('android.settings.APP_NOTIFICATION_SETTINGS', [
+          { key: 'android.provider.extra.APP_PACKAGE', value: pkg },
+        ]),
+      )
+    ) {
+      return;
+    }
+
+    // 4) At least open the main Settings app
+    if (
+      await tryOpen('SETTINGS', () =>
+        IntentLauncher.startActivityAsync(IntentLauncher.ActivityAction.SETTINGS, {
+          flags: FLAG_ACTIVITY_NEW_TASK,
+        }),
+      )
+    ) {
+      return;
+    }
+
+    showAlert(
+      'Couldn’t open Settings',
+      'Open Settings → Apps → Expo Go (or StyleMuse) → Notifications → Allow, then return here.',
+    );
+    return;
+  }
+
+  // iOS
+  if (await tryOpen('app-settings:', () => Linking.openURL('app-settings:'))) return;
+  if (await tryOpen('ExpoLinking.openSettings', () => ExpoLinking.openSettings())) return;
+  if (await tryOpen('Linking.openSettings', () => Linking.openSettings())) return;
+
+  showAlert(
+    'Couldn’t open Settings',
+    'Open the iOS Settings app → Expo Go (or StyleMuse) → Notifications → Allow, then return here.',
+  );
 }
 
 export function usePermission(type: PermissionType) {

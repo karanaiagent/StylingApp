@@ -1,12 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,13 +7,9 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { Button } from '@/components/ui/Button';
 import { ConfirmDeleteSheet } from '@/components/wardrobe/ConfirmDeleteSheet';
-import { contentPositionForFocus, type ColorFamily, type PieceCategory } from '@/lib/outfit-analysis';
+import { contentPositionForFocus } from '@/lib/outfit-analysis';
 import { safeBack } from '@/lib/nav';
-import {
-  CATEGORY_OPTIONS,
-  COLOR_HEX,
-  COLOR_OPTIONS,
-} from '@/lib/wardrobe-items';
+import { COLOR_HEX, COLOR_OPTIONS } from '@/lib/wardrobe-items';
 import { useToastStore } from '@/stores/toast';
 import { useWardrobeStore } from '@/stores/wardrobe';
 import { colors, fonts, radii, sizes, spacing, typography } from '@/theme/tokens';
@@ -57,17 +46,12 @@ export default function WardrobeItemDetailScreen() {
     void closetRevision;
     return useWardrobeStore.getState().getClosetItem(itemId);
   }, [itemId, closetRevision]);
-  const updateClosetItem = useWardrobeStore((s) => s.updateClosetItem);
   const deleteItem = useWardrobeStore((s) => s.deleteItem);
   const restoreItem = useWardrobeStore((s) => s.restoreItem);
   const savedLookIds = useWardrobeStore((s) => s.savedLookIds);
   const remixLooks = useWardrobeStore((s) => s.remixLooks);
   const showToast = useToastStore((s) => s.show);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [draftLabel, setDraftLabel] = useState('');
-  const [draftCategory, setDraftCategory] = useState<PieceCategory>('top');
-  const [draftColor, setDraftColor] = useState<ColorFamily>('taupe');
 
   const savedLooksCount = useMemo(() => {
     if (!item) return 0;
@@ -77,34 +61,6 @@ export default function WardrobeItemDetailScreen() {
         look.pieces.some((piece) => piece.id === item.id || piece.outfitId === item.outfitId),
     ).length;
   }, [item, remixLooks, savedLookIds]);
-
-  const startEdit = () => {
-    if (!item) return;
-    setDraftLabel(item.label);
-    setDraftCategory(item.category);
-    setDraftColor(item.color);
-    setEditing(true);
-  };
-
-  const cancelEdit = () => {
-    setEditing(false);
-  };
-
-  const saveEdit = () => {
-    if (!item) return;
-    const label = draftLabel.trim();
-    if (!label) {
-      showToast('Add a name for this item');
-      return;
-    }
-    updateClosetItem(item.id, {
-      label,
-      category: draftCategory,
-      color: draftColor,
-    });
-    setEditing(false);
-    showToast('Item updated');
-  };
 
   if (!item) {
     return (
@@ -136,26 +92,12 @@ export default function WardrobeItemDetailScreen() {
       <View style={styles.header}>
         <Pressable
           accessibilityRole="button"
-          onPress={() => (editing ? cancelEdit() : safeBack('/(tabs)/wardrobe'))}
+          onPress={() => safeBack('/(tabs)/wardrobe')}
           style={styles.iconBtn}>
-          <Ionicons
-            name={editing ? 'close' : 'chevron-back'}
-            size={24}
-            color={colors.textPrimary}
-          />
+          <Ionicons name="chevron-back" size={24} color={colors.textPrimary} />
         </Pressable>
-        <Text style={styles.headerTitle}>{editing ? 'Edit Item' : 'Item Details'}</Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={editing ? 'Save' : 'Edit'}
-          onPress={editing ? saveEdit : startEdit}
-          style={styles.iconBtn}>
-          <Ionicons
-            name={editing ? 'checkmark' : 'pencil-outline'}
-            size={22}
-            color={colors.textPrimary}
-          />
-        </Pressable>
+        <Text style={styles.headerTitle}>Item Details</Text>
+        <View style={styles.iconBtn} />
       </View>
 
       <ScrollView
@@ -163,7 +105,6 @@ export default function WardrobeItemDetailScreen() {
           styles.content,
           { paddingBottom: insets.bottom + spacing.xxxl },
         ]}
-        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
         <View style={styles.hero}>
           <Image
@@ -175,112 +116,55 @@ export default function WardrobeItemDetailScreen() {
           />
         </View>
 
-        {editing ? (
-          <View style={styles.editBlock}>
-            <Text style={styles.fieldLabel}>Name</Text>
-            <TextInput
-              value={draftLabel}
-              onChangeText={setDraftLabel}
-              placeholder="e.g. Beige blazer"
-              placeholderTextColor={colors.textSecondary}
-              style={styles.nameInput}
-              autoCapitalize="words"
-              maxLength={48}
-            />
+        <Text style={styles.name}>{item.label}</Text>
+        <Text style={styles.description}>{item.description}</Text>
 
-            <Text style={styles.fieldLabel}>Category</Text>
-            <View style={styles.chips}>
-              {CATEGORY_OPTIONS.map((option) => {
-                const active = option.id === draftCategory;
-                return (
-                  <Pressable
-                    key={option.id}
-                    onPress={() => setDraftCategory(option.id)}
-                    style={[styles.chip, active && styles.chipActive]}>
-                    <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                      {option.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+        <View style={styles.rows}>
+          <DetailRow label="Category" value={item.categoryPath} />
+          <DetailRow
+            label="Colour"
+            valueNode={
+              <View style={styles.colorValue}>
+                <View
+                  style={[
+                    styles.swatch,
+                    styles.swatchActive,
+                    { backgroundColor: COLOR_HEX[item.color] },
+                  ]}
+                />
+                <Text style={styles.rowValue}>
+                  {COLOR_OPTIONS.find((option) => option.id === item.color)?.label ?? item.color}
+                </Text>
+              </View>
+            }
+          />
+          {item.group === 'jewellery' ? (
+            <>
+              <DetailRow label="Metal" value={item.metal ?? 'Gold'} />
+              <DetailRow label="Stone" value="None" />
+            </>
+          ) : (
+            <DetailRow label="Material" value={item.material} />
+          )}
+          <DetailRow label="Occasion" value={item.occasion} />
+          <DetailRow label="Added on" value={formatDate(item.addedAt)} />
+          <DetailRow
+            label="Worn"
+            value={`${item.wornCount} time${item.wornCount === 1 ? '' : 's'}`}
+          />
+          <DetailRow
+            label="Last worn"
+            value={item.lastWornAt ? formatDate(item.lastWornAt) : 'Not yet'}
+            last
+          />
+        </View>
 
-            <Text style={styles.fieldLabel}>Colour</Text>
-            <View style={styles.chips}>
-              {COLOR_OPTIONS.map((option) => {
-                const active = option.id === draftColor;
-                return (
-                  <Pressable
-                    key={option.id}
-                    onPress={() => setDraftColor(option.id)}
-                    style={[styles.colorChip, active && styles.chipActive]}>
-                    <View
-                      style={[styles.colorDot, { backgroundColor: COLOR_HEX[option.id] }]}
-                    />
-                    <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                      {option.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <Button label="Save changes" onPress={saveEdit} style={styles.saveBtn} />
-          </View>
-        ) : (
-          <>
-            <Text style={styles.name}>{item.label}</Text>
-            <Text style={styles.description}>{item.description}</Text>
-
-            <View style={styles.rows}>
-              <DetailRow label="Category" value={item.categoryPath} />
-              <DetailRow
-                label="Colour"
-                valueNode={
-                  <View style={styles.colorValue}>
-                    <View
-                      style={[
-                        styles.swatch,
-                        styles.swatchActive,
-                        { backgroundColor: COLOR_HEX[item.color] },
-                      ]}
-                    />
-                    <Text style={styles.rowValue}>
-                      {COLOR_OPTIONS.find((option) => option.id === item.color)?.label ??
-                        item.color}
-                    </Text>
-                  </View>
-                }
-              />
-              {item.group === 'jewellery' ? (
-                <>
-                  <DetailRow label="Metal" value={item.metal ?? 'Gold'} />
-                  <DetailRow label="Stone" value="None" />
-                </>
-              ) : (
-                <DetailRow label="Material" value={item.material} />
-              )}
-              <DetailRow label="Occasion" value={item.occasion} />
-              <DetailRow label="Added on" value={formatDate(item.addedAt)} />
-              <DetailRow
-                label="Worn"
-                value={`${item.wornCount} time${item.wornCount === 1 ? '' : 's'}`}
-              />
-              <DetailRow
-                label="Last worn"
-                value={item.lastWornAt ? formatDate(item.lastWornAt) : 'Not yet'}
-                last
-              />
-            </View>
-
-            <Button
-              label="Delete"
-              icon="trash-outline"
-              onPress={() => setConfirmOpen(true)}
-              style={styles.deleteBtn}
-            />
-          </>
-        )}
+        <Button
+          label="Delete"
+          icon="trash-outline"
+          onPress={() => setConfirmOpen(true)}
+          style={styles.deleteBtn}
+        />
       </ScrollView>
 
       <ConfirmDeleteSheet
@@ -360,69 +244,6 @@ const styles = StyleSheet.create({
   },
   description: {
     ...typography.body,
-  },
-  editBlock: {
-    gap: spacing.sm,
-    marginTop: spacing.sm,
-  },
-  fieldLabel: {
-    ...typography.eyebrow,
-    marginTop: spacing.sm,
-  },
-  nameInput: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.card,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 12,
-    fontFamily: fonts.bodySemiBold,
-    fontSize: 16,
-    color: colors.textPrimary,
-    backgroundColor: colors.background,
-  },
-  chips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  chip: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.pill,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  colorChip: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.pill,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  chipActive: {
-    borderColor: colors.primary,
-    backgroundColor: colors.cream,
-  },
-  chipText: {
-    fontFamily: fonts.bodySemiBold,
-    fontSize: 13,
-    color: colors.textSecondary,
-  },
-  chipTextActive: {
-    color: colors.textPrimary,
-  },
-  colorDot: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
-  saveBtn: {
-    marginTop: spacing.lg,
   },
   rows: {
     marginTop: spacing.md,

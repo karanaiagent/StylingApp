@@ -120,21 +120,14 @@ export function resolveUserImage(imageId: string, storedUri?: string | null) {
 }
 
 /**
- * What to write into AsyncStorage — never blob:/data: temp URIs.
- * Prefer an existing wardrobe-img ref or stable file/http path.
+ * What to write into AsyncStorage — never blob:/data:/absolute local paths.
+ * Mobile container paths change between installs/updates; always store a stable ref.
  */
 export function toPersistableImageUri(uri: string | null | undefined, imageId: string) {
   if (!uri) return null;
   if (isWardrobeImageRef(uri)) return uri;
-  if (uri.startsWith('data:') || uri.startsWith('blob:')) return wardrobeImageRef(imageId);
-  if (
-    uri.startsWith('file://') ||
-    uri.startsWith('http://') ||
-    uri.startsWith('https://') ||
-    uri.startsWith('content://')
-  ) {
-    return uri;
-  }
+  // Local / temp / signed URLs must not be persisted as absolute strings.
+  // Bytes live under documentDirectory/wardrobe/{id}.jpg (or IndexedDB on web).
   return wardrobeImageRef(imageId);
 }
 
@@ -142,6 +135,18 @@ function nativeWardrobePath(outfitId: string): string | null {
   const baseDir = FileSystem.documentDirectory;
   if (!baseDir) return null;
   return `${baseDir}wardrobe/${outfitId}.jpg`;
+}
+
+/** Rebuild a wardrobe file URI after documentDirectory's container UUID changes. */
+function remapStaleWardrobeUri(uri: string): string | null {
+  const baseDir = FileSystem.documentDirectory;
+  if (!baseDir || !uri.startsWith('file:')) return null;
+  const marker = '/wardrobe/';
+  const idx = uri.lastIndexOf(marker);
+  if (idx === -1) return null;
+  const fileName = uri.slice(idx + marker.length).split('?')[0];
+  if (!fileName) return null;
+  return `${baseDir}wardrobe/${fileName}`;
 }
 
 async function ensureNativeWardrobeDir() {
@@ -162,11 +167,27 @@ async function ensureNativeWardrobeDir() {
  */
 export async function saveWardrobeImage(outfitId: string, sourceUri: string): Promise<string> {
   if (!sourceUri) return sourceUri;
+  const ref = wardrobeImageRef(outfitId);
 
   if (isWardrobeImageRef(sourceUri)) {
     const existing = getWardrobeImageUri(outfitId);
-    if (existing) return existing;
-    return sourceUri;
+    if (existing) return ref;
+
+    if (Platform.OS !== 'web') {
+      const dest = nativeWardrobePath(outfitId);
+      if (dest) {
+        try {
+          const info = await FileSystem.getInfoAsync(dest);
+          if (info.exists) {
+            setWardrobeImageUri(outfitId, dest);
+            return ref;
+          }
+        } catch {
+          // fall through
+        }
+      }
+    }
+    return ref;
   }
 
   if (Platform.OS === 'web') {
@@ -178,11 +199,11 @@ export async function saveWardrobeImage(outfitId: string, sourceUri: string): Pr
       await idbSet(outfitId, compressed);
       const objectUrl = URL.createObjectURL(compressed);
       setWardrobeImageUri(outfitId, objectUrl);
-      return wardrobeImageRef(outfitId);
+      return ref;
     } catch {
-      // Fall back to the source URI so demo/bundled assets still render.
+      // Fall back to the source URI for this session only (never persist it).
       setWardrobeImageUri(outfitId, sourceUri);
-      return sourceUri;
+      return ref;
     }
   }
 
@@ -190,38 +211,55 @@ export async function saveWardrobeImage(outfitId: string, sourceUri: string): Pr
   const dest = nativeWardrobePath(outfitId);
   if (!dest) {
     setWardrobeImageUri(outfitId, sourceUri);
-    return sourceUri;
+    return ref;
   }
 
-  // Already our permanent path.
-  if (sourceUri === dest || sourceUri.replace(/\/$/, '') === dest) {
-    setWardrobeImageUri(outfitId, dest);
-    return dest;
+  const remapped = remapStaleWardrobeUri(sourceUri);
+  const fromUri =
+    remapped && remapped !== sourceUri
+      ? remapped
+      : sourceUri === dest || sourceUri.replace(/\/$/, '') === dest
+        ? dest
+        : sourceUri;
+
+  // Already our permanent path for this install.
+  if (fromUri === dest) {
+    try {
+      const info = await FileSystem.getInfoAsync(dest);
+      if (info.exists) {
+        setWardrobeImageUri(outfitId, dest);
+        return ref;
+      }
+    } catch {
+      // continue to copy attempt
+    }
   }
 
   try {
     await ensureNativeWardrobeDir();
     const existing = await FileSystem.getInfoAsync(dest);
-    if (existing.exists) {
+    if (existing.exists && fromUri !== dest) {
       await FileSystem.deleteAsync(dest, { idempotent: true });
     }
 
-    if (sourceUri.startsWith('http://') || sourceUri.startsWith('https://')) {
-      await FileSystem.downloadAsync(sourceUri, dest);
-    } else {
-      // file://, content://, ph://, Asset localUri, etc.
-      await FileSystem.copyAsync({ from: sourceUri, to: dest });
+    if (fromUri !== dest) {
+      if (fromUri.startsWith('http://') || fromUri.startsWith('https://')) {
+        await FileSystem.downloadAsync(fromUri, dest);
+      } else {
+        // file://, content://, ph://, Asset localUri, etc.
+        await FileSystem.copyAsync({ from: fromUri, to: dest });
+      }
     }
 
     const saved = await FileSystem.getInfoAsync(dest);
     if (!saved.exists) throw new Error('Wardrobe image was not written');
 
     setWardrobeImageUri(outfitId, dest);
-    return dest;
+    return ref;
   } catch {
-    // Keep original URI for this session if copy fails.
+    // Keep original URI for this session only — persist the stable ref.
     setWardrobeImageUri(outfitId, sourceUri);
-    return sourceUri;
+    return ref;
   }
 }
 
@@ -252,7 +290,29 @@ export async function hydrateWardrobeImages(
         }
       }
 
-      // Recover file:// / http(s) paths that were persisted directly.
+      // Old builds stored absolute file:// paths — remap after container UUID changes.
+      const remapped = outfit.uri ? remapStaleWardrobeUri(outfit.uri) : null;
+      if (remapped) {
+        try {
+          const info = await FileSystem.getInfoAsync(remapped);
+          if (info.exists) {
+            if (dest && remapped !== dest) {
+              await ensureNativeWardrobeDir();
+              await FileSystem.copyAsync({ from: remapped, to: dest });
+              setWardrobeImageUri(outfit.id, dest);
+              resolved[outfit.id] = dest;
+            } else {
+              setWardrobeImageUri(outfit.id, remapped);
+              resolved[outfit.id] = remapped;
+            }
+            continue;
+          }
+        } catch {
+          // continue
+        }
+      }
+
+      // Recover legacy absolute / signed URLs into durable wardrobe storage.
       if (
         outfit.uri &&
         !isWardrobeImageRef(outfit.uri) &&
@@ -260,19 +320,22 @@ export async function hydrateWardrobeImages(
         !outfit.uri.startsWith('blob:')
       ) {
         try {
-          // Prefer copying into permanent storage when possible.
-          const permanent = await saveWardrobeImage(outfit.id, outfit.uri);
-          if (permanent && !isWardrobeImageRef(permanent)) {
-            resolved[outfit.id] = permanent;
-            continue;
+          await saveWardrobeImage(outfit.id, outfit.uri);
+          const render = getWardrobeImageUri(outfit.id);
+          // Only keep a URI if the durable file (or a still-valid session URI) loaded.
+          if (render && dest) {
+            const saved = await FileSystem.getInfoAsync(dest);
+            if (saved.exists) {
+              resolved[outfit.id] = dest;
+              continue;
+            }
           }
-          setWardrobeImageUri(outfit.id, outfit.uri);
-          resolved[outfit.id] = outfit.uri;
-          continue;
+          if (render && (render.startsWith('http://') || render.startsWith('https://'))) {
+            resolved[outfit.id] = render;
+          }
+          // Do not keep dead file:// / content:// paths — they blank Image forever.
         } catch {
-          setWardrobeImageUri(outfit.id, outfit.uri);
-          resolved[outfit.id] = outfit.uri;
-          continue;
+          // leave unresolved
         }
       }
       continue;
@@ -357,12 +420,17 @@ export function resolveOutfitRenderUri(outfitId: string, storedUri?: string) {
   const memory = getWardrobeImageUri(outfitId);
   if (memory && !isWardrobeImageRef(memory)) return memory;
 
+  // Never hand Image a wardrobe-img: marker or data: blob.
   if (storedUri && !isWardrobeImageRef(storedUri) && !storedUri.startsWith('data:')) {
+    if (Platform.OS !== 'web') {
+      const remapped = remapStaleWardrobeUri(storedUri);
+      if (remapped) return remapped;
+    }
     return storedUri;
   }
 
-  // Native sync fallback — file may exist even before hydrate finishes mapping memory.
-  if (Platform.OS !== 'web') {
+  // Native: prefer the canonical path for this install (hydrate fills memory when present).
+  if (Platform.OS !== 'web' && (isWardrobeImageRef(storedUri) || !storedUri)) {
     const dest = nativeWardrobePath(outfitId);
     if (dest && memoryUris.get(outfitId) === dest) return dest;
   }

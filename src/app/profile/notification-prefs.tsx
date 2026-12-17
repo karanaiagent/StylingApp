@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import {
-  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -13,6 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
 import { ProfileHeader } from '@/components/profile/ProfileHeader';
+import { openSettings } from '@/lib/permissions';
 import { useNotificationsStore, type NotificationPrefs } from '@/stores/notifications';
 import { colors, fonts, radii, spacing, typography } from '@/theme/tokens';
 
@@ -126,7 +126,7 @@ export default function NotificationPrefsScreen() {
             </Text>
             <Pressable
               onPress={() => {
-                void Linking.openSettings();
+                void openSettings();
                 setShowOsHint(false);
               }}>
               <Text style={styles.bannerLink}>Turn on</Text>

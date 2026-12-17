@@ -309,6 +309,8 @@ async function hydrateWardrobeFromRemote(rows: WardrobeRow[]) {
   const localCount = useWardrobeStore.getState().closetItems().length;
   if (localCount > 0) return;
 
+  const { persistUserImage, resolveUserImage } = await import('@/lib/wardrobe-image-store');
+
   const items: WardrobeItem[] = [];
   for (const row of rows) {
     let imageUri = row.image_url || '';
@@ -316,6 +318,17 @@ async function hydrateWardrobeFromRemote(rows: WardrobeRow[]) {
       const signed = await createSignedImageUrl('items', imageUri);
       if (signed.ok) imageUri = signed.data.signedUrl;
     }
+
+    // Copy into durable local storage so signed URLs don't blank after expiry.
+    if (imageUri) {
+      try {
+        const stored = await persistUserImage(row.id, imageUri);
+        imageUri = resolveUserImage(row.id, stored) || imageUri;
+      } catch {
+        // keep signed / placeholder URI for this session
+      }
+    }
+
     const category = (row.category as PieceCategory) || 'top';
     const color = (row.colors?.[0] as WardrobeItem['color']) || 'taupe';
     const piece = {

@@ -1,6 +1,4 @@
-import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Asset } from 'expo-asset';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,70 +7,16 @@ import { Ionicons } from '@expo/vector-icons';
 import { PolaroidStack } from '@/components/upload/PolaroidStack';
 import { Button } from '@/components/ui/Button';
 import { OUTFIT_SAMPLE_PHOTOS } from '@/data/mock-remix-looks';
-import { showAlert } from '@/lib/alert';
 import { FIRST_UPLOAD_TARGET } from '@/lib/constants';
 import { safeBack } from '@/lib/nav';
 import { getPermissionStatus, ensurePermission } from '@/lib/permissions';
 import { useWardrobeStore } from '@/stores/wardrobe';
 import { colors, spacing, typography } from '@/theme/tokens';
 
-async function resolveDemoOutfitUri(
-  source: (typeof OUTFIT_SAMPLE_PHOTOS)[number],
-): Promise<string | null> {
-  try {
-    if (typeof source === 'string') return source;
-    if (source && typeof source === 'object' && 'uri' in source && typeof source.uri === 'string') {
-      return source.uri;
-    }
-    if (typeof source !== 'number') return null;
-
-    const asset = Asset.fromModule(source);
-    await asset.downloadAsync();
-    const uri = asset.localUri ?? asset.uri;
-    return uri || null;
-  } catch {
-    return null;
-  }
-}
-
 export default function AddOutfitPhotoScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const remaining = useWardrobeStore((s) => s.remainingUploads());
-  const addOutfit = useWardrobeStore((s) => s.addOutfit);
-  const startRemixGeneration = useWardrobeStore((s) => s.startRemixGeneration);
-  const [demoLoading, setDemoLoading] = useState(false);
-
-  const fillDemoOutfits = async () => {
-    if (demoLoading) return;
-    setDemoLoading(true);
-    try {
-      const need = useWardrobeStore.getState().remainingUploads();
-      let added = 0;
-      for (let i = 0; i < need; i += 1) {
-        const source = OUTFIT_SAMPLE_PHOTOS[i % OUTFIT_SAMPLE_PHOTOS.length]!;
-        const uri = await resolveDemoOutfitUri(source);
-        if (!uri) continue;
-        await addOutfit(uri);
-        added += 1;
-      }
-
-      if (added === 0) {
-        showAlert('Demo outfits', 'Could not load demo outfit photos. Please try again.');
-        return;
-      }
-
-      void startRemixGeneration();
-      router.replace('/upload/complete');
-    } catch (error) {
-      showAlert(
-        'Demo outfits',
-        error instanceof Error ? error.message : 'Something went wrong filling demo outfits.',
-      );
-    } finally {
-      setDemoLoading(false);
-    }
-  };
 
   const openGallery = async () => {
     const status = await getPermissionStatus('photos');
@@ -164,17 +108,6 @@ export default function AddOutfitPhotoScreen() {
             icon="image-outline"
             onPress={openGallery}
           />
-          {remaining > 0 ? (
-            <Button
-              label="Fill with demo outfits"
-              variant="text"
-              loading={demoLoading}
-              disabled={demoLoading}
-              onPress={() => {
-                void fillDemoOutfits();
-              }}
-            />
-          ) : null}
         </View>
       </View>
     </View>

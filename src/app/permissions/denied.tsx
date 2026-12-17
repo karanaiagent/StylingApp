@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { AppState, Linking, Platform, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { AppState, Platform, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -8,7 +8,7 @@ import {
   PermissionScreen,
   permissionVisualStyles as vs,
 } from '@/components/feature/PermissionScreen';
-import { getPermissionStatus, type PermissionType } from '@/lib/permissions';
+import { getPermissionStatus, openSettings, type PermissionType } from '@/lib/permissions';
 import { safeBack } from '@/lib/nav';
 import { colors } from '@/theme/tokens';
 
@@ -73,6 +73,7 @@ export default function PermissionDeniedScreen() {
           : '/(onboarding)/capture';
   const copy = copyFor(permissionType);
   const steps = stepsFor(permissionType);
+  const [openingSettings, setOpeningSettings] = useState(false);
 
   useEffect(() => {
     const check = async () => {
@@ -93,8 +94,11 @@ export default function PermissionDeniedScreen() {
       title={copy.title}
       body={copy.body}
       primaryLabel="Go to Settings"
+      primaryLoading={openingSettings}
       onPrimary={() => {
-        void Linking.openSettings();
+        if (openingSettings) return;
+        setOpeningSettings(true);
+        void openSettings().finally(() => setOpeningSettings(false));
       }}
       secondaryLabel="Ask Later"
       onSecondary={() => safeBack(nextRoute)}
