@@ -9,7 +9,7 @@
 import type { CompareSuggestion, DetectedLogItem } from '@/data/mock-daily-log';
 import type { WardrobeItem as FlatLayItem } from '@/data/mock-looks';
 import {
-  analyzeOutfitPhotoAsync,
+  analyzeJournalOutfitPhotoAsync,
   colorsMatch,
   type AnalyzedPiece,
   type ColorFamily,
@@ -84,7 +84,7 @@ export async function detectJournalItems(
 
   let pieces: AnalyzedPiece[] = [];
   try {
-    const analysis = await analyzeOutfitPhotoAsync(outfitId, photoUri, outfitIndex);
+    const analysis = await analyzeJournalOutfitPhotoAsync(outfitId, photoUri, outfitIndex);
     pieces = analysis.pieces ?? [];
   } catch {
     // Crop pipeline failed — fall through to empty; caller still saves the photo.

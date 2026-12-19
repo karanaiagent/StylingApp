@@ -1,8 +1,8 @@
+import { useEffect } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
 import { OnboardingScaffold } from '@/components/onboarding/OnboardingScaffold';
-import { MOCK_SKIN_ANALYSIS } from '@/data/mock-style-profile';
 import { useOnboardingStore } from '@/stores/onboarding';
 import { colors, fonts, radii, spacing, typography } from '@/theme/tokens';
 
@@ -16,11 +16,20 @@ const METAL_IMAGES: Record<string, number> = {
 
 export default function MetalScreen() {
   const router = useRouter();
-  const analysis = useOnboardingStore((s) => s.analysis) ?? MOCK_SKIN_ANALYSIS;
+  const analysis = useOnboardingStore((s) => s.analysis);
   const setStep = useOnboardingStore((s) => s.setStep);
   const scanMode = useOnboardingStore((s) => s.scanMode);
   const finishRetake = useOnboardingStore((s) => s.finishRetake);
   const retaking = scanMode === 'retake';
+
+  useEffect(() => {
+    if (!analysis) {
+      router.replace('/(onboarding)/skin-intro');
+    }
+  }, [analysis, router]);
+
+  if (!analysis) return null;
+
   const bestImage =
     METAL_IMAGES[analysis.best_metal.name] ?? METAL_IMAGES['Yellow Gold'];
   const secondImage =

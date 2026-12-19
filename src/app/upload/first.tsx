@@ -86,10 +86,10 @@ export default function AddOutfitPhotoScreen() {
       </View>
 
       <View style={styles.content}>
-        <Text style={styles.title}>Add Your Outfit Photo</Text>
+        <Text style={styles.title}>Add a Clothing Item</Text>
         <Text style={styles.body}>
-          Take a new photo or upload from your gallery. Aim for clear, full outfit photos in good
-          lighting. {remaining} of {FIRST_UPLOAD_TARGET} left.
+          Photograph one clothing item at a time — a top, bottom, dress, jacket, shoes, bag, or
+          jewellery. Use clear photos in good lighting. {remaining} of {FIRST_UPLOAD_TARGET} left.
         </Text>
 
         <PolaroidStack sources={OUTFIT_SAMPLE_PHOTOS.slice(0, 3)} />

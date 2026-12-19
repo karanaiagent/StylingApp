@@ -14,6 +14,19 @@ export type StoneMatch = {
   hex: string;
 };
 
+export type MeasuredSkinBlock = {
+  skin_hex: string;
+  hair_hex: string;
+  eye_hex: string;
+  L: number;
+  a: number;
+  b: number;
+  ita: number;
+  hue: number;
+  chroma: number;
+  contrast: number;
+};
+
 export type SkinAnalysisResult = {
   quality: 'ok' | 'retake';
   retake_reason?: string;
@@ -32,11 +45,17 @@ export type SkinAnalysisResult = {
   best_metal: MetalMatch;
   second_metal: MetalMatch;
   stone_matches: StoneMatch[];
+  /** Present from scan_version 2+ (measure → classify pipeline). */
+  measured?: MeasuredSkinBlock;
+  confidence?: number;
+  scan_version?: number;
+  /** Echoed from analyze-skin response for __DEV__ debug (e.g. gemini). */
+  provider?: string;
 };
 
 /**
- * Fallback only when no analysis is stored yet.
- * Live onboarding uses `analyzeSkinFromUri` so results vary per face photo.
+ * Legacy sample payload for non-scan demos only.
+ * The face-scan flow must never use this — real results come from analyze-skin.
  */
 export const MOCK_SKIN_ANALYSIS: SkinAnalysisResult = {
   quality: 'ok',
@@ -165,19 +184,6 @@ export const STYLE_PERSONALITIES = [
 ] as const;
 
 export { CITY_SUGGESTIONS, searchCities, type CityOption } from '@/data/cities';
-
-export function mockWeatherForCity(city: string) {
-  return {
-    city,
-    tempNow: 8,
-    minToday: 4,
-    maxToday: 12,
-    condition: 'Partly cloudy',
-    climateLabel: 'Mild & Humid',
-    styleHint:
-      "We'll suggest breathable light layers and warm gold accessories.",
-  };
-}
 
 export function deriveStyleArchetype(vibes: string[]): string {
   if (vibes.includes('classic') && vibes.includes('romantic')) {

@@ -23,7 +23,7 @@ export default function ReviewPhotoScreen() {
         // Include a scan token so analyzing always remounts/re-runs for this photo.
         router.replace({
           pathname: '/(onboarding)/analyzing',
-          params: { uri, scan: String(Date.now()) },
+          params: { scan: String(Date.now()) },
         });
       }}
       secondary={

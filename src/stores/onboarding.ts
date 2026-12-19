@@ -4,10 +4,8 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 
 import {
   deriveStyleArchetype,
-  MOCK_SKIN_ANALYSIS,
   type SkinAnalysisResult,
 } from '@/data/mock-style-profile';
-import { syncOnboardingToCloud, syncProfileFromLocal } from '@/lib/api/user-data';
 import {
   hydrateWardrobeImages,
   persistUserImage,
@@ -16,12 +14,21 @@ import {
   USER_IMAGE_IDS,
 } from '@/lib/wardrobe-image-store';
 
+function syncProfileLater() {
+  void import('@/lib/api/user-data').then((mod) => mod.syncProfileFromLocal());
+}
+
+function syncOnboardingLater() {
+  void import('@/lib/api/user-data').then((mod) => mod.syncOnboardingToCloud());
+}
+
 export type OnboardingStep =
   | 'skin_intro'
   | 'capture'
   | 'review'
   | 'analyzing'
   | 'result'
+  | 'confirm_tone'
   | 'palette'
   | 'metal'
   | 'body_shape'
@@ -42,6 +49,8 @@ type LocationData = {
   styleHint?: string;
   minToday?: number;
   maxToday?: number;
+  tempNow?: number;
+  condition?: string;
 };
 
 type RetakeSnapshot = {
@@ -54,6 +63,8 @@ type OnboardingState = {
   /** Full first-time setup vs Profile → Retake skin scan. */
   scanMode: ScanMode;
   faceUri: string | null;
+  /** Original camera/gallery URI kept in memory for upload fallback. */
+  faceCaptureUri: string | null;
   analysis: SkinAnalysisResult | null;
   bodyShape: string | null;
   location: LocationData | null;
@@ -92,6 +103,7 @@ const initialState = {
   step: 'skin_intro' as OnboardingStep,
   scanMode: 'onboarding' as ScanMode,
   faceUri: null as string | null,
+  faceCaptureUri: null as string | null,
   analysis: null as SkinAnalysisResult | null,
   bodyShape: null as string | null,
   location: null as LocationData | null,
@@ -108,26 +120,29 @@ export const useOnboardingStore = create<OnboardingState>()(
       ...initialState,
       setStep: (step) => {
         set({ step });
-        void syncProfileFromLocal();
-        if (step === 'done') void syncOnboardingToCloud();
+        syncProfileLater();
+        if (step === 'done') syncOnboardingLater();
       },
       setFaceUri: async (uri) => {
         if (!uri) {
-          set({ faceUri: null });
+          set({ faceUri: null, faceCaptureUri: null });
           return null;
         }
         const stored = await persistUserImage(USER_IMAGE_IDS.face, uri);
         const render = resolveUserImage(USER_IMAGE_IDS.face, stored) || uri;
-        set({ faceUri: render });
+        set({ faceUri: render, faceCaptureUri: uri });
         return render;
       },
       faceDisplayUri: () =>
         resolveUserImage(USER_IMAGE_IDS.face, get().faceUri) || get().faceUri,
-      setAnalysis: (analysis) => set({ analysis }),
+      setAnalysis: (analysis) => {
+        set({ analysis });
+        if (analysis?.skin_tone) syncOnboardingLater();
+      },
       setBodyShape: (bodyShape) => set({ bodyShape }),
       setLocation: (location) => {
         set({ location });
-        void syncProfileFromLocal();
+        syncProfileLater();
       },
       toggleDressCode: (id) => {
         const current = get().dressCodes;
@@ -167,7 +182,7 @@ export const useOnboardingStore = create<OnboardingState>()(
         const archetype = deriveStyleArchetype(get().styleVibes);
         set({
           styleArchetype: archetype,
-          analysis: get().analysis ?? MOCK_SKIN_ANALYSIS,
+          analysis: get().analysis,
           step: 'dna',
         });
       },
@@ -175,8 +190,9 @@ export const useOnboardingStore = create<OnboardingState>()(
       hasCompletedStyleDna: () => {
         const state = get();
         return Boolean(
-          state.styleArchetype ||
-            (state.bodyShape && state.dressCodes.length && state.styleVibes.length),
+          state.analysis?.skin_tone &&
+            (state.styleArchetype ||
+              (state.bodyShape && state.dressCodes.length && state.styleVibes.length)),
         );
       },
 
@@ -205,18 +221,18 @@ export const useOnboardingStore = create<OnboardingState>()(
           retakeSnapshot: null,
           step: 'done',
         });
-        void syncProfileFromLocal();
+        syncProfileLater();
       },
 
       finishRetake: () => {
         set({
           scanMode: 'onboarding',
           retakeSnapshot: null,
-          // New analysis / faceUri already set by the scan flow.
-          analysis: get().analysis ?? MOCK_SKIN_ANALYSIS,
+          // New analysis / faceUri already set by the scan flow — never invent a mock.
+          analysis: get().analysis,
           step: 'done',
         });
-        void syncOnboardingToCloud();
+        syncOnboardingLater();
       },
 
       reset: () => set({ ...initialState }),
@@ -285,6 +301,7 @@ export const STEP_ROUTES: Record<OnboardingStep, string> = {
   review: '/(onboarding)/review',
   analyzing: '/(onboarding)/analyzing',
   result: '/(onboarding)/result',
+  confirm_tone: '/(onboarding)/confirm-tone',
   palette: '/(onboarding)/palette',
   metal: '/(onboarding)/metal',
   body_shape: '/(onboarding)/body-shape',

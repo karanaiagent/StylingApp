@@ -1,9 +1,9 @@
 import { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { FlatLay } from '@/components/look/FlatLay';
-import { remixPiecesAsImages, type RemixLook } from '@/data/mock-remix-looks';
-import { resolveOutfitRenderUri } from '@/lib/wardrobe-image-store';
+import { TodayOutfitHero } from '@/components/look/TodayOutfitHero';
+import type { RemixLook } from '@/data/mock-remix-looks';
+import { resolvedLookCoverUri } from '@/lib/look-cover';
 import { useWardrobeStore } from '@/stores/wardrobe';
 import { colors, fonts, spacing, typography } from '@/theme/tokens';
 
@@ -14,7 +14,6 @@ type LookGridCardProps = {
   onToggleSave: () => void;
 };
 
-/** Soft item line like Figma: "cream knit & tailored trousers". */
 function displayItemsLine(look: RemixLook) {
   const labels = (look.pieces ?? [])
     .map((piece) => piece.label.replace(/\s*#\d+\s*$/i, '').trim())
@@ -28,40 +27,28 @@ function displayItemsLine(look: RemixLook) {
   return `${soft[0]} & ${soft[1]}…`;
 }
 
-/**
- * Grid card for a remix look — cover is always a collage of the user's
- * uploaded pieces, never stock fashion heroes.
- */
+export function resolveLookCoverUri(
+  look: RemixLook,
+  _outfits: { id: string; uri: string }[] = [],
+) {
+  return resolvedLookCoverUri(look);
+}
+
+/** Grid card for one generated look, shown as a single cover image. */
 export function LookGridCard({ look, saved, onPress, onToggleSave }: LookGridCardProps) {
   const outfits = useWardrobeStore((s) => s.outfits);
-
-  const resolvedLook = useMemo(() => {
-    const pieces = (look.pieces ?? []).map((piece) => {
-      const outfitUri = outfits.find((row) => row.id === piece.outfitId)?.uri;
-      const uri =
-        resolveOutfitRenderUri(piece.id, piece.imageUri) ||
-        resolveOutfitRenderUri(piece.outfitId, outfitUri || piece.imageUri) ||
-        piece.imageUri;
-      return { ...piece, imageUri: uri };
-    });
-    return { ...look, pieces };
-  }, [look, outfits]);
-
-  const items = remixPiecesAsImages(resolvedLook);
-  const title = resolvedLook.title?.trim() || 'Your look';
-  const line = displayItemsLine(resolvedLook);
+  const coverUri = useMemo(() => resolveLookCoverUri(look, outfits), [look, outfits]);
+  const title = look.title?.trim() || 'Your look';
+  const line = displayItemsLine(look);
 
   return (
     <View style={styles.card}>
-      <FlatLay
-        items={items}
+      <TodayOutfitHero
+        imageUri={coverUri}
         saved={saved}
         onToggleSave={onToggleSave}
         onPress={onPress}
-        accessibilityLabel={`Open ${title}`}
-        showBrandMark={false}
-        aspectRatio={0.86}
-        imageContentFit="cover"
+        aspectRatio={0.72}
       />
 
       <Pressable accessibilityRole="button" onPress={onPress} style={styles.copy}>
@@ -72,7 +59,7 @@ export function LookGridCard({ look, saved, onPress, onToggleSave }: LookGridCar
           {line}
         </Text>
         <Text style={styles.owned} numberOfLines={1}>
-          From your wardrobe
+          One look
         </Text>
       </Pressable>
     </View>

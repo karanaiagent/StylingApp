@@ -10,7 +10,7 @@ import { PasswordInput } from '@/components/ui/PasswordInput';
 import { SocialButton } from '@/components/ui/SocialButton';
 import { showAlert } from '@/lib/alert';
 import { signInWithEmail } from '@/lib/api/auth';
-import { syncOnboardingToCloud } from '@/lib/api/user-data';
+import { restoreSignedInUser, syncOnboardingToCloud } from '@/lib/api/user-data';
 import { validateEmail } from '@/lib/validation';
 import { useAuthStore } from '@/stores/auth';
 import { STEP_ROUTES, useOnboardingStore } from '@/stores/onboarding';
@@ -18,7 +18,6 @@ import { spacing, typography } from '@/theme/tokens';
 
 export default function LoginScreen() {
   const router = useRouter();
-  const onboardingStep = useOnboardingStore((s) => s.step);
   const applySupabaseUser = useAuthStore((s) => s.applySupabaseUser);
 
   const [email, setEmail] = useState('');
@@ -43,16 +42,21 @@ export default function LoginScreen() {
       router.replace(href as any);
       return;
     }
-    if (onboardingStep === 'done' || onboarding.hasCompletedStyleDna()) {
-      if (onboardingStep !== 'done') {
+    if (onboarding.step === 'done' || onboarding.hasCompletedStyleDna()) {
+      if (onboarding.step !== 'done') {
         useOnboardingStore.setState({ step: 'done' });
       }
       void syncOnboardingToCloud();
       router.replace('/(tabs)/home');
       return;
     }
-    if (onboardingStep !== 'skin_intro') {
-      router.replace(STEP_ROUTES[onboardingStep] as any);
+    if (onboarding.analysis?.skin_tone && (onboarding.step === 'skin_intro' || onboarding.step === 'capture' || onboarding.step === 'review' || onboarding.step === 'analyzing')) {
+      useOnboardingStore.setState({ step: 'result' });
+      router.replace('/(onboarding)/result');
+      return;
+    }
+    if (onboarding.step !== 'skin_intro') {
+      router.replace(STEP_ROUTES[onboarding.step] as any);
       return;
     }
     router.replace('/(onboarding)/skin-intro');
@@ -71,6 +75,7 @@ export default function LoginScreen() {
         return;
       }
       applySupabaseUser(result.data.user);
+      await restoreSignedInUser();
       goAfterLogin();
     } finally {
       setLoading(false);

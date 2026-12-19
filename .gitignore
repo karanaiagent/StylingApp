@@ -34,6 +34,9 @@ yarn-error.*
 .env
 .env*.local
 
+# Face-scan test photos (never commit real faces)
+test-faces/
+
 # typescript
 *.tsbuildinfo
 

@@ -11,11 +11,9 @@ export type {
 } from '@/lib/remix-engine';
 
 export {
-  coreSignature,
   filterRemixLooks,
   generateRemixLooks,
   isUserBackedRemixLook,
-  REMIX_LOOK_TEMPLATES,
 } from '@/lib/remix-engine';
 
 export const REMIX_COVERS: Record<string, ImageSourcePropType> = {

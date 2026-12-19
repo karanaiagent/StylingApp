@@ -64,7 +64,7 @@ export type DailyLook = {
   reason: string;
   coverKey: CoverKey;
   weather: {
-    tempF: number;
+    tempF: number | null;
     condition: string;
   };
   source: LookSource;
@@ -519,7 +519,7 @@ function materialize(seed: LookSeed, overrides?: Partial<DailyLook>): DailyLook 
     advice: seed.advice,
     reason: seed.reason,
     coverKey: seed.coverKey,
-    weather: { tempF: 72, condition: 'Partly cloudy' },
+    weather: { tempF: null, condition: 'Weather unavailable' },
     source: seed.source,
     status: 'suggested',
     date: localDateKey(),

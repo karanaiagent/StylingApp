@@ -5,6 +5,9 @@
 [functions.analyze-skin]
 verify_jwt = true
 
+[functions.confirm-tone]
+verify_jwt = true
+
 [functions.tag-outfit]
 verify_jwt = true
 

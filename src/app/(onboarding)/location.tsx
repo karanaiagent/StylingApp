@@ -14,7 +14,7 @@ import { useRouter } from 'expo-router';
 
 import { OnboardingScaffold } from '@/components/onboarding/OnboardingScaffold';
 import { searchCities } from '@/data/cities';
-import { mockWeatherForCity } from '@/data/mock-style-profile';
+import { fetchWeatherForCoords } from '@/lib/weather';
 import { useOnboardingStore } from '@/stores/onboarding';
 import { colors, fonts, radii, sizes, spacing, typography } from '@/theme/tokens';
 
@@ -36,18 +36,26 @@ export default function LocationScreen() {
 
   const matches = useMemo(() => searchCities(query, 12), [query]);
 
-  const selectCity = (city: string, lat: number, lng: number) => {
-    const weather = mockWeatherForCity(city);
+  const selectCity = async (city: string, lat: number, lng: number) => {
     setQuery(city);
     setFocused(false);
+    setLocation({ city, lat, lng });
+    const weather = await fetchWeatherForCoords(lat, lng);
+    if (!weather) {
+      setLocation({
+        city,
+        lat,
+        lng,
+        climateLabel: 'Weather unavailable',
+        styleHint: 'Outfit advice will refresh when weather is available.',
+      });
+      return;
+    }
     setLocation({
       city,
       lat,
       lng,
-      climateLabel: weather.climateLabel,
-      styleHint: weather.styleHint,
-      minToday: weather.minToday,
-      maxToday: weather.maxToday,
+      ...weather,
     });
   };
 
@@ -63,7 +71,7 @@ export default function LocationScreen() {
     const city = [place?.city || place?.subregion, place?.region || place?.country]
       .filter(Boolean)
       .join(', ');
-    selectCity(city || 'Current location', pos.coords.latitude, pos.coords.longitude);
+    await selectCity(city || 'Current location', pos.coords.latitude, pos.coords.longitude);
   };
 
   return (
@@ -108,7 +116,7 @@ export default function LocationScreen() {
                   <Pressable
                     key={city.name}
                     style={styles.cityRow}
-                    onPress={() => selectCity(city.name, city.lat, city.lng)}>
+                    onPress={() => void selectCity(city.name, city.lat, city.lng)}>
                     <Text style={styles.cityName}>{city.name}</Text>
                   </Pressable>
                 ))
@@ -134,17 +142,21 @@ export default function LocationScreen() {
             <View style={styles.stat}>
               <Text style={styles.statLabel}>FORECAST</Text>
               <Text style={styles.statValue}>
-                {formatTemp(location.minToday ?? 4)} – {formatTemp(location.maxToday ?? 12)}
+                {location.minToday == null || location.maxToday == null
+                  ? '—'
+                  : `${formatTemp(location.minToday)} – ${formatTemp(location.maxToday)}`}
               </Text>
             </View>
             <View style={styles.stat}>
               <Text style={styles.statLabel}>CLIMATE</Text>
-              <Text style={styles.statValue}>{location.climateLabel}</Text>
+              <Text style={styles.statValue}>{location.climateLabel || '—'}</Text>
             </View>
           </View>
           <View style={styles.hint}>
             <Ionicons name="sparkles-outline" size={14} color={colors.gold} />
-            <Text style={styles.hintText}>{location.styleHint}</Text>
+            <Text style={styles.hintText}>
+              {location.styleHint || 'Checking today’s forecast…'}
+            </Text>
           </View>
         </View>
       ) : null}

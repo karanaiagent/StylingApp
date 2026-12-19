@@ -1,17 +1,24 @@
 import type { SkinAnalysisResult } from '@/data/mock-style-profile';
-import { analyzeSkinFromUri } from '@/lib/analyze-skin';
 import { invokeFunction } from '@/lib/api/functions';
 import { uploadUserImage } from '@/lib/api/storage';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/stores/auth';
 
 type RemoteAnalyzeResponse = {
-  ok: boolean;
-  analysis: SkinAnalysisResult;
+  ok?: boolean;
+  analysis?: SkinAnalysisResult;
   provider?: string;
   retake?: boolean;
   reason?: string;
+  error?: string;
 };
+
+export type AnalyzeSkinResult =
+  | { ok: true; analysis: SkinAnalysisResult }
+  | { ok: false; retake: true; reason: string }
+  | { ok: false; error: string };
+
+export type AnalyzeSkinStage = 'upload' | 'analyze';
 
 function isSkinAnalysis(value: unknown): value is SkinAnalysisResult {
   if (!value || typeof value !== 'object') return false;
@@ -20,17 +27,19 @@ function isSkinAnalysis(value: unknown): value is SkinAnalysisResult {
 }
 
 /**
- * Prefer Edge Function `analyze-skin` (upload to faces/ then invoke).
- * Falls back to on-device `analyzeSkinFromUri` if not signed in, not deployed, or failed.
+ * Upload the face photo and run Edge Function `analyze-skin`.
+ * Never invents a local/preset result — only real analysis, retake, or error.
  */
-export async function analyzeSkinPreferRemote(
+export async function analyzeSkin(
   uri: string | null | undefined,
-  scanToken?: string,
-): Promise<SkinAnalysisResult> {
-  const localFallback = () => analyzeSkinFromUri(uri, scanToken);
+  options?: { onStage?: (stage: AnalyzeSkinStage) => void },
+): Promise<AnalyzeSkinResult> {
+  if (!uri) {
+    return { ok: false, error: 'No photo to analyse. Please take or choose a photo.' };
+  }
 
-  if (!uri || !isSupabaseConfigured()) {
-    return localFallback();
+  if (!isSupabaseConfigured()) {
+    return { ok: false, error: 'Scan is unavailable right now' };
   }
 
   const userId = useAuthStore.getState().userId;
@@ -38,53 +47,87 @@ export async function analyzeSkinPreferRemote(
     data: { session },
   } = await supabase.auth.getSession();
   if (!userId || !session) {
-    return localFallback();
+    return { ok: false, error: 'Please sign in to scan' };
   }
 
   try {
+    options?.onStage?.('upload');
     const relativePath = `scan-${Date.now()}.jpg`;
+    const { useOnboardingStore } = await import('@/stores/onboarding');
+    const onboarding = useOnboardingStore.getState();
     const uploaded = await uploadUserImage({
       bucket: 'faces',
       userId,
-      localUri: uri,
+      localUri: onboarding.faceCaptureUri || uri,
+      fallbackUris: [uri, onboarding.faceDisplayUri(), onboarding.faceUri],
       relativePath,
       contentType: 'image/jpeg',
       upsert: true,
     });
 
     if (!uploaded.ok) {
-      if (__DEV__) console.warn('[analyze-skin] upload failed, using local:', uploaded.error);
-      return localFallback();
+      return { ok: false, error: uploaded.error || 'Could not upload your photo' };
     }
 
+    options?.onStage?.('analyze');
     const remote = await invokeFunction<RemoteAnalyzeResponse>('analyze-skin', {
       facePath: uploaded.data.path,
     });
 
     if (!remote.ok) {
-      if (__DEV__) {
-        console.warn('[analyze-skin] edge failed, using local:', remote.error);
+      if (remote.retake) {
+        return {
+          ok: false,
+          retake: true,
+          reason: remote.reason || remote.error || 'Please retake the photo',
+        };
       }
-      return localFallback();
+      if (remote.status === 429 || remote.error === 'busy') {
+        return { ok: false, error: 'busy' };
+      }
+      return {
+        ok: false,
+        error: remote.error || 'Scan is unavailable right now',
+      };
     }
 
-    const analysis = remote.data.analysis;
+    const payload = remote.data;
+    if (payload.retake) {
+      return {
+        ok: false,
+        retake: true,
+        reason: payload.reason || 'Please retake the photo',
+      };
+    }
+
+    const analysis = payload.analysis;
     if (!isSkinAnalysis(analysis)) {
-      if (__DEV__) console.warn('[analyze-skin] bad payload, using local');
-      return localFallback();
+      return { ok: false, error: 'We couldn’t analyse your photo. Please try again.' };
     }
 
     if (analysis.quality === 'retake') {
-      // Keep behaviour simple: local engine always returns ok profiles today.
-      return localFallback();
+      return {
+        ok: false,
+        retake: true,
+        reason:
+          ('retake_reason' in analysis &&
+          typeof (analysis as { retake_reason?: string }).retake_reason === 'string'
+            ? (analysis as { retake_reason?: string }).retake_reason
+            : null) || 'Please retake the photo',
+      };
     }
 
-    if (__DEV__) {
-      console.log('[analyze-skin] edge ok via', remote.data.provider || 'unknown');
-    }
-    return analysis;
+    return {
+      ok: true,
+      analysis: {
+        ...analysis,
+        provider: typeof payload.provider === 'string' ? payload.provider : analysis.provider,
+      },
+    };
   } catch (e) {
-    if (__DEV__) console.warn('[analyze-skin] exception, using local', e);
-    return localFallback();
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : 'We couldn’t analyse your photo. Please try again.',
+    };
   }
 }

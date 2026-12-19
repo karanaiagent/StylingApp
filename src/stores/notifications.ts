@@ -2,7 +2,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
-import { syncNotificationPrefsFromLocal } from '@/lib/api/user-data';
 import { syncLocalNotificationSchedules } from '@/lib/notification-schedule';
 
 export type NotificationFilter = 'All' | 'Looks' | 'Shopping' | 'Insight';
@@ -61,67 +60,18 @@ const DEFAULT_PREFS: NotificationPrefs = {
   weeklyRecap: true,
 };
 
-function hoursAgo(hours: number) {
-  return new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
-}
+const LEGACY_SEED_IDS = new Set([
+  'n-daily-look',
+  'n-gap',
+  'n-streak',
+  'n-price',
+  'n-occasion',
+  'n-recap',
+]);
 
 function seedNotifications(): AppNotification[] {
-  return [
-    {
-      id: 'n-daily-look',
-      category: 'Looks',
-      title: 'Your Daily Look is Ready',
-      body: 'A new outfit was curated for today’s weather and your wardrobe.',
-      createdAt: hoursAgo(1),
-      route: '/look/today',
-      read: false,
-    },
-    {
-      id: 'n-gap',
-      category: 'Insight',
-      title: 'Wardrobe Gap Found',
-      body: 'Adding a tailored blazer could unlock several new combinations.',
-      createdAt: hoursAgo(1),
-      route: '/wardrobe/insights',
-      read: false,
-    },
-    {
-      id: 'n-streak',
-      category: 'Looks',
-      title: 'Style Streak!',
-      body: 'You’ve been styling consistently — keep the momentum going.',
-      createdAt: hoursAgo(2),
-      route: '/(tabs)/home',
-      read: false,
-    },
-    {
-      id: 'n-price',
-      category: 'Shopping',
-      title: 'Compare wishlist prices',
-      body: 'Open a saved retailer search to compare current prices on their site.',
-      createdAt: hoursAgo(26),
-      route: '/wardrobe/wishlist',
-      read: true,
-    },
-    {
-      id: 'n-occasion',
-      category: 'Looks',
-      title: 'Try Occasion Mode',
-      body: 'Set your upcoming events to get more targeted outfit suggestions.',
-      createdAt: hoursAgo(48),
-      route: '/look/occasion',
-      read: true,
-    },
-    {
-      id: 'n-recap',
-      category: 'Insight',
-      title: 'Your Weekly Style Recap',
-      body: 'You created new looks and logged outfits this week — open your recap.',
-      createdAt: hoursAgo(72),
-      route: '/report/latest',
-      read: true,
-    },
-  ];
+  // Start empty — in-app items should come from real looks, gaps, and recaps.
+  return [];
 }
 
 export function formatTimeAgo(iso: string) {
@@ -143,7 +93,12 @@ export const useNotificationsStore = create<NotificationsState>()(
       hasHydrated: false,
       setHasHydrated: (value) => set({ hasHydrated: value }),
       ensureSeed: () => {
-        if (get().items.length) return;
+        const items = get().items.filter((item) => !LEGACY_SEED_IDS.has(item.id));
+        if (items.length !== get().items.length) {
+          set({ items });
+          return;
+        }
+        if (items.length) return;
         set({ items: seedNotifications() });
       },
       filtered: (filter) => {
@@ -167,7 +122,7 @@ export const useNotificationsStore = create<NotificationsState>()(
       },
       updatePref: (key, value) => {
         set({ prefs: { ...get().prefs, [key]: value } });
-        void syncNotificationPrefsFromLocal();
+        void import('@/lib/api/user-data').then((mod) => mod.syncNotificationPrefsFromLocal());
         void get().syncSchedules();
       },
       syncSchedules: async () => {

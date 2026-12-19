@@ -3,7 +3,7 @@ import {
   type ColorFamily,
   type PieceCategory,
 } from '@/lib/outfit-analysis';
-import { COLOR_HEX, type WardrobeItem } from '@/lib/wardrobe-items';
+import type { WardrobeItem } from '@/lib/wardrobe-items';
 
 export type GapReason = {
   title: string;
@@ -197,15 +197,10 @@ export function computeWardrobeGaps(
   palette: PaletteColor[] = [],
   limit = 3,
 ): WardrobeGap[] {
+  if (!items.length || !palette.length) return [];
+
   const counts = countByCategory(items);
-  const paletteColors =
-    palette.length > 0
-      ? palette
-      : [
-          { name: 'Warm Ivory', hex: '#F5F4ED' },
-          { name: 'Camel', hex: COLOR_HEX.camel },
-          { name: 'Taupe', hex: COLOR_HEX.taupe },
-        ];
+  const paletteColors = palette;
 
   const candidates: WardrobeGap[] = [];
 
@@ -262,37 +257,6 @@ export function computeWardrobeGaps(
     seen.add(gap.category);
     gaps.push(gap);
     if (gaps.length >= limit) break;
-  }
-
-  // If closet is empty-ish, still suggest a starter blazer from palette.
-  if (!gaps.length) {
-    const swatch = paletteColors[0]!;
-    const colorFamily = nearestFamily(swatch.hex);
-    gaps.push({
-      id: `gap-outerwear-${colorFamily}-starter`,
-      name: `${swatch.name} Tailored Blazer`,
-      category: 'outerwear',
-      colorName: swatch.name,
-      colorHex: swatch.hex,
-      colorFamily,
-      unlocksCount: 4,
-      reasons: [
-        {
-          title: 'Completes 4 more outfits',
-          body: 'A structured layer turns separates into finished looks.',
-        },
-        {
-          title: 'Adds polish to casual looks',
-          body: 'Instantly elevates jeans, trousers and simple knits.',
-        },
-        {
-          title: 'Works across all seasons',
-          body: 'Light enough for transitional weather and evenings.',
-        },
-      ],
-      exampleItemIds: items.slice(0, 3).map((i) => i.id),
-      tags: ['Versatile', 'Workwear', 'Timeless'],
-    });
   }
 
   return gaps;

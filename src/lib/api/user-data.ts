@@ -1,23 +1,24 @@
-import type { SkinAnalysisResult } from '@/data/mock-style-profile';
-import { MOCK_SKIN_ANALYSIS } from '@/data/mock-style-profile';
+import { deriveStyleArchetype } from '@/data/mock-style-profile';
 import { createSignedImageUrl, uploadUserImage } from '@/lib/api/storage';
 import { remoteIdForLocal } from '@/lib/api/remote-ids';
 import type { Database, Json } from '@/lib/database.types';
+import { analysisFromStyleRow } from '@/lib/restore-analysis';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import type { WardrobeItem } from '@/lib/wardrobe-items';
 import { groupForCategory, pieceToWardrobeItem } from '@/lib/wardrobe-items';
-import type { PieceCategory } from '@/lib/outfit-analysis';
+import type { ColorFamily, PieceCategory, StyleFamily } from '@/lib/outfit-analysis';
 import { useAuthStore } from '@/stores/auth';
 import { useOnboardingStore, type OnboardingStep } from '@/stores/onboarding';
 import {
   useNotificationsStore,
   type NotificationPrefs,
 } from '@/stores/notifications';
-import { useWardrobeStore } from '@/stores/wardrobe';
+import { useWardrobeStore, type UploadedOutfit } from '@/stores/wardrobe';
 
 type ProfileRow = Database['public']['Tables']['profiles']['Row'];
 type StyleRow = Database['public']['Tables']['style_profile']['Row'];
 type WardrobeRow = Database['public']['Tables']['wardrobe_items']['Row'];
+type OutfitUploadRow = Database['public']['Tables']['outfit_uploads']['Row'];
 type PrefsRow = Database['public']['Tables']['notification_prefs']['Row'];
 
 function currentUserId() {
@@ -74,51 +75,51 @@ function rowToPrefs(row: PrefsRow): NotificationPrefs {
 
 function stylePayloadFromOnboarding(userId: string) {
   const onboarding = useOnboardingStore.getState();
-  const analysis = onboarding.analysis ?? MOCK_SKIN_ANALYSIS;
+  const analysis = onboarding.analysis;
+  const measured = analysis?.measured;
   return {
     user_id: userId,
-    skin_tone: analysis.skin_tone,
-    undertone: analysis.undertone,
-    season_palette: analysis.season_palette,
-    best_colors: analysis.best_colors as unknown as Json,
-    avoid_colors: analysis.avoid_colors as unknown as Json,
-    best_metal: analysis.best_metal?.name ?? null,
+    // Never invent skin fields — only sync what a real scan produced.
+    skin_tone: analysis?.skin_tone ?? null,
+    undertone: analysis?.undertone ?? null,
+    season_palette: analysis?.season_palette ?? null,
+    best_colors: (analysis?.best_colors ?? []) as unknown as Json,
+    avoid_colors: (analysis?.avoid_colors ?? []) as unknown as Json,
+    best_metal: analysis?.best_metal?.name ?? null,
     body_shape: onboarding.bodyShape,
     dress_code: onboarding.dressCodes.join(',') || null,
     style_vibes: onboarding.styleVibes,
-    stone_matches: (analysis.stone_matches ?? []).map((s) => s.name),
+    stone_matches: (analysis?.stone_matches ?? []).map((s) => s.name),
+    analysis: (analysis ?? null) as unknown as Json,
+    ...(measured
+      ? {
+          skin_hex: measured.skin_hex,
+          hair_hex: measured.hair_hex,
+          eye_hex: measured.eye_hex,
+          lab_l: measured.L,
+          lab_a: measured.a,
+          lab_b: measured.b,
+          ita: measured.ita,
+          hue: measured.hue,
+          chroma: measured.chroma,
+        }
+      : analysis?.undertone_hex
+        ? { skin_hex: analysis.undertone_hex }
+        : {}),
+    ...(typeof analysis?.confidence === 'number' ? { confidence: analysis.confidence } : {}),
+    ...(analysis?.season_palette ? { season_key: analysis.season_palette } : {}),
+    ...(typeof analysis?.scan_version === 'number' ? { scan_version: analysis.scan_version } : {}),
   };
 }
 
-function analysisFromStyleRow(row: StyleRow, previous: SkinAnalysisResult | null): SkinAnalysisResult {
-  const base = previous ?? MOCK_SKIN_ANALYSIS;
-  const bestColors = Array.isArray(row.best_colors) ? row.best_colors : base.best_colors;
-  const avoidColors = Array.isArray(row.avoid_colors) ? row.avoid_colors : base.avoid_colors;
-  return {
-    ...base,
-    skin_tone: row.skin_tone || base.skin_tone,
-    undertone: (row.undertone as SkinAnalysisResult['undertone']) || base.undertone,
-    season_palette: row.season_palette || base.season_palette,
-    best_colors: bestColors as SkinAnalysisResult['best_colors'],
-    avoid_colors: avoidColors as SkinAnalysisResult['avoid_colors'],
-    best_metal: {
-      ...base.best_metal,
-      name: row.best_metal || base.best_metal.name,
-    },
-    stone_matches:
-      row.stone_matches?.length > 0
-        ? row.stone_matches.map((name, i) => ({
-            name,
-            hex: base.stone_matches[i]?.hex ?? '#C4A574',
-          }))
-        : base.stone_matches,
-  };
-}
+const PRE_SCAN_STEPS = new Set<OnboardingStep>(['skin_intro', 'capture', 'review', 'analyzing']);
 
 export async function syncProfileFromLocal(): Promise<boolean> {
   if (!isSupabaseConfigured()) return false;
   const userId = currentUserId();
   if (!userId) return false;
+  const owner = useWardrobeStore.getState().ownerUserId;
+  if (owner !== userId) return false;
 
   const auth = useAuthStore.getState();
   const onboarding = useOnboardingStore.getState();
@@ -153,6 +154,9 @@ export async function syncStyleProfileFromLocal(): Promise<boolean> {
   if (!isSupabaseConfigured()) return false;
   const userId = currentUserId();
   if (!userId) return false;
+  if (useWardrobeStore.getState().ownerUserId !== userId) return false;
+  // Do not write leftover body/style prefs for an account that has not scanned.
+  if (!useOnboardingStore.getState().analysis?.skin_tone) return false;
 
   // style_profile.user_id FK → profiles.id — profile row must exist first.
   const profileOk = await syncProfileFromLocal();
@@ -212,6 +216,8 @@ export async function syncWardrobeItemToCloud(
   if (!isSupabaseConfigured()) return;
   const userId = currentUserId();
   if (!userId) return;
+  const owner = useWardrobeStore.getState().ownerUserId;
+  if (owner !== userId) return;
 
   try {
     const remoteId = await remoteIdForLocal(userId, item.id);
@@ -226,6 +232,7 @@ export async function syncWardrobeItemToCloud(
         subcategory: item.categoryPath || null,
         label: item.label,
         colors: item.colors?.length ? item.colors : item.color ? [item.color] : [],
+        pattern: item.pattern || null,
         material: item.material || null,
         occasion: item.occasion ? [item.occasion] : [],
         source,
@@ -297,10 +304,221 @@ export async function pushLocalClosetToCloud(): Promise<void> {
   if (!isSupabaseConfigured()) return;
   const userId = currentUserId();
   if (!userId) return;
+  const owner = useWardrobeStore.getState().ownerUserId;
+  if (owner !== userId) return;
   const items = useWardrobeStore.getState().closetItems();
   for (const item of items) {
     const isManual = item.outfitId.startsWith('manual-');
     await syncWardrobeItemToCloud(item, isManual ? 'manual' : 'upload');
+  }
+  await pushLocalOutfitsToCloud();
+}
+
+async function maybeUploadOutfitImage(userId: string, remoteId: string, localUri: string) {
+  if (!localUri || localUri.startsWith('http')) {
+    return localUri.startsWith('http') ? localUri : null;
+  }
+  const uploaded = await uploadUserImage({
+    bucket: 'outfits',
+    userId,
+    localUri,
+    relativePath: `${remoteId}.jpg`,
+    upsert: true,
+  });
+  if (!uploaded.ok) {
+    logSyncError('outfit image upload', uploaded.error);
+    return null;
+  }
+  return uploaded.data.path;
+}
+
+function outfitAnalysisPayload(outfit: UploadedOutfit): Json {
+  return {
+    pieces: (outfit.pieces ?? []).map((piece) => ({
+      id: piece.id,
+      outfitId: piece.outfitId,
+      category: piece.category,
+      label: piece.label,
+      color: piece.color,
+      colorName: piece.colorName,
+      pattern: piece.pattern,
+      style: piece.style,
+      focus: piece.focus,
+      occasions: piece.occasions,
+      analysisVersion: piece.analysisVersion ?? outfit.analysisVersion ?? null,
+    })),
+    dominantColors: outfit.dominantColors ?? [],
+    primaryOccasion: outfit.primaryOccasion,
+    style: outfit.style,
+    analysisVersion: outfit.analysisVersion ?? null,
+  };
+}
+
+export async function syncOutfitUploadToCloud(outfit: UploadedOutfit): Promise<void> {
+  if (!isSupabaseConfigured()) return;
+  const userId = currentUserId();
+  if (!userId) return;
+  const owner = useWardrobeStore.getState().ownerUserId;
+  if (owner !== userId) return;
+
+  try {
+    const remoteId = await remoteIdForLocal(userId, outfit.id);
+    const imagePath = await maybeUploadOutfitImage(userId, remoteId, outfit.uri);
+    const { error } = await supabase.from('outfit_uploads').upsert(
+      {
+        id: remoteId,
+        user_id: userId,
+        local_id: outfit.id,
+        image_url: imagePath,
+        occasion: outfit.primaryOccasion,
+        style: outfit.style,
+        analysis: outfitAnalysisPayload(outfit),
+      },
+      { onConflict: 'id' },
+    );
+    if (error) logSyncError('outfit_uploads upsert', error);
+  } catch (e) {
+    logSyncError('outfit_uploads', e);
+  }
+}
+
+async function removeAllUserBucketObjects(
+  bucket: 'outfits' | 'items',
+  userId: string,
+): Promise<void> {
+  const limit = 100;
+  for (let page = 0; page < 50; page += 1) {
+    const { data, error } = await supabase.storage.from(bucket).list(userId, {
+      limit,
+      offset: 0,
+    });
+    if (error) {
+      logSyncError(`${bucket} list`, error);
+      return;
+    }
+    const paths = (data ?? [])
+      .map((file) => file.name)
+      .filter(Boolean)
+      .map((name) => `${userId}/${name}`);
+    if (!paths.length) return;
+    const removed = await supabase.storage.from(bucket).remove(paths);
+    if (removed.error) {
+      logSyncError(`${bucket} remove`, removed.error);
+      return;
+    }
+    if ((data ?? []).length < limit) return;
+  }
+}
+
+/** Delete every uploaded outfit/wardrobe image for the signed-in user. */
+export async function clearRemoteWardrobeUploads(): Promise<void> {
+  if (!isSupabaseConfigured()) return;
+  const userId = currentUserId();
+  if (!userId) return;
+  try {
+    const outfits = await supabase.from('outfit_uploads').delete().eq('user_id', userId);
+    if (outfits.error) logSyncError('outfit_uploads clear', outfits.error);
+    const items = await supabase.from('wardrobe_items').delete().eq('user_id', userId);
+    if (items.error) logSyncError('wardrobe_items clear', items.error);
+    const looks = await supabase.from('looks').delete().eq('user_id', userId).eq('source', 'remix');
+    if (looks.error) logSyncError('looks clear', looks.error);
+    await removeAllUserBucketObjects('outfits', userId);
+    await removeAllUserBucketObjects('items', userId);
+  } catch (e) {
+    logSyncError('wardrobe uploads clear', e);
+  }
+}
+
+export async function deleteOutfitUploadRemote(localId: string): Promise<void> {
+  if (!isSupabaseConfigured()) return;
+  const userId = currentUserId();
+  if (!userId) return;
+  try {
+    const remoteId = await remoteIdForLocal(userId, localId);
+    const { error } = await supabase
+      .from('outfit_uploads')
+      .delete()
+      .eq('id', remoteId)
+      .eq('user_id', userId);
+    if (error) logSyncError('outfit_uploads delete', error);
+  } catch (e) {
+    logSyncError('outfit_uploads delete', e);
+  }
+}
+
+export async function pushLocalOutfitsToCloud(): Promise<void> {
+  if (!isSupabaseConfigured()) return;
+  const userId = currentUserId();
+  if (!userId) return;
+  const owner = useWardrobeStore.getState().ownerUserId;
+  if (owner !== userId) return;
+  for (const outfit of useWardrobeStore.getState().outfits) {
+    await syncOutfitUploadToCloud(outfit);
+  }
+}
+
+async function hydrateOutfitsFromRemote(rows: OutfitUploadRow[]) {
+  if (!rows.length) return;
+  if (useWardrobeStore.getState().outfits.length > 0) return;
+
+  const { persistUserImage, resolveUserImage } = await import('@/lib/wardrobe-image-store');
+  const { rememberRemoteId } = await import('@/lib/api/remote-ids');
+  const userId = currentUserId();
+  const outfits: UploadedOutfit[] = [];
+
+  for (const row of rows) {
+    if (userId) await rememberRemoteId(userId, row.local_id, row.id);
+    let imageUri = row.image_url || '';
+    if (imageUri && !imageUri.startsWith('http') && !imageUri.startsWith('file:')) {
+      const signed = await createSignedImageUrl('outfits', imageUri);
+      if (signed.ok) imageUri = signed.data.signedUrl;
+    }
+    if (imageUri) {
+      try {
+        const stored = await persistUserImage(row.local_id, imageUri);
+        imageUri = resolveUserImage(row.local_id, stored) || imageUri;
+      } catch {
+        // keep signed URL for this session
+      }
+    }
+    if (!imageUri) continue;
+
+    const analysis = (row.analysis && typeof row.analysis === 'object' && !Array.isArray(row.analysis)
+      ? row.analysis
+      : {}) as {
+      pieces?: UploadedOutfit['pieces'];
+      dominantColors?: ColorFamily[];
+      primaryOccasion?: UploadedOutfit['primaryOccasion'];
+      style?: StyleFamily;
+      analysisVersion?: number;
+    };
+
+    const pieces = (analysis.pieces ?? []).map((piece) => ({
+      ...piece,
+      outfitId: piece.outfitId || row.local_id,
+      imageUri: piece.imageUri || imageUri,
+      category: (piece.category as PieceCategory) || 'top',
+      color: (piece.color as ColorFamily) || 'taupe',
+      style: (piece.style as StyleFamily) || 'smart',
+      focus: piece.focus || 'center',
+      occasions: piece.occasions || { Casual: 0.9, Work: 0.8, Date: 0.7, Weekend: 0.9 },
+    }));
+
+    outfits.push({
+      id: row.local_id,
+      uri: imageUri,
+      createdAt: row.created_at,
+      status: 'ready',
+      pieces,
+      dominantColors: analysis.dominantColors ?? [],
+      primaryOccasion: analysis.primaryOccasion || (row.occasion as UploadedOutfit['primaryOccasion']) || 'Casual',
+      style: analysis.style || (row.style as StyleFamily) || 'smart',
+      analysisVersion: analysis.analysisVersion,
+    });
+  }
+
+  if (outfits.length) {
+    useWardrobeStore.setState({ outfits });
   }
 }
 
@@ -338,6 +556,8 @@ async function hydrateWardrobeFromRemote(rows: WardrobeRow[]) {
       category,
       label: row.label || category,
       color,
+      colorName: row.colors?.[0] || color,
+      pattern: row.pattern || undefined,
       style: 'smart' as const,
       focus: 'center' as const,
       occasions: { Casual: 0.9, Work: 0.8, Date: 0.7, Weekend: 0.9 },
@@ -362,13 +582,74 @@ async function hydrateWardrobeFromRemote(rows: WardrobeRow[]) {
  * Pull cloud rows into local stores after auth session is ready.
  * Prefer remote when local closet is empty; always refresh profile / DNA / prefs.
  */
+function isBrandNewProfile(createdAt: string | null | undefined) {
+  if (!createdAt) return false;
+  const created = Date.parse(createdAt);
+  if (!Number.isFinite(created)) return false;
+  return Date.now() - created < 48 * 60 * 60 * 1000;
+}
+
+function waitForPersistHydration(store: {
+  persist: {
+    hasHydrated: () => boolean;
+    onFinishHydration: (fn: () => void) => () => void;
+  };
+}): Promise<void> {
+  if (store.persist.hasHydrated()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const unsub = store.persist.onFinishHydration(() => {
+      unsub();
+      resolve();
+    });
+  });
+}
+
+async function waitForLocalUserStores(): Promise<void> {
+  await Promise.all([
+    waitForPersistHydration(useWardrobeStore),
+    waitForPersistHydration(useOnboardingStore),
+  ]);
+  if (useWardrobeStore.getState().hasHydrated) return;
+  await new Promise<void>((resolve) => {
+    const unsub = useWardrobeStore.subscribe((state) => {
+      if (!state.hasHydrated) return;
+      unsub();
+      resolve();
+    });
+  });
+}
+
+export function markLocalDataOwner(userId: string) {
+  useWardrobeStore.setState({ ownerUserId: userId });
+}
+
+function itemPredatesProfile(addedAt: string | undefined, profileCreatedAt: string | undefined) {
+  if (!addedAt || !profileCreatedAt) return false;
+  const added = Date.parse(addedAt);
+  const created = Date.parse(profileCreatedAt);
+  if (!Number.isFinite(added) || !Number.isFinite(created)) return false;
+  return added < created - 60_000;
+}
+
+function ensureLocalDataForUser(userId: string) {
+  const owner = useWardrobeStore.getState().ownerUserId;
+  if (owner !== userId) {
+    useWardrobeStore.getState().resetWardrobeBuild();
+    useOnboardingStore.getState().reset();
+    useWardrobeStore.setState({ ownerUserId: userId });
+  }
+}
+
 export async function hydrateUserDataFromRemote(): Promise<void> {
   if (!isSupabaseConfigured()) return;
   const userId = currentUserId();
   if (!userId) return;
 
   try {
-    const [profileRes, styleRes, prefsRes, wardrobeRes] = await Promise.all([
+    await waitForLocalUserStores();
+    ensureLocalDataForUser(userId);
+
+    const [profileRes, styleRes, prefsRes, wardrobeRes, outfitsRes] = await Promise.all([
       supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
       supabase.from('style_profile').select('*').eq('user_id', userId).maybeSingle(),
       supabase.from('notification_prefs').select('*').eq('user_id', userId).maybeSingle(),
@@ -378,54 +659,110 @@ export async function hydrateUserDataFromRemote(): Promise<void> {
         .eq('user_id', userId)
         .is('deleted_at', null)
         .order('added_at', { ascending: false }),
+      supabase
+        .from('outfit_uploads')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: true }),
     ]);
 
     if (profileRes.error) logSyncError('hydrate profiles', profileRes.error);
     if (styleRes.error) logSyncError('hydrate style_profile', styleRes.error);
     if (prefsRes.error) logSyncError('hydrate prefs', prefsRes.error);
     if (wardrobeRes.error) logSyncError('hydrate wardrobe', wardrobeRes.error);
+    if (outfitsRes.error) logSyncError('hydrate outfits', outfitsRes.error);
 
     const profile = profileRes.data as ProfileRow | null;
+    const wardrobeRows = ((wardrobeRes.data as WardrobeRow[] | null) ?? []).filter(
+      (row) => !itemPredatesProfile(row.added_at, profile?.created_at),
+    );
+    const localItems = useWardrobeStore.getState().closetItems();
+    const hasForeignLocalItems = localItems.some((item) =>
+      itemPredatesProfile(item.addedAt, profile?.created_at),
+    );
+    const onboarding = useOnboardingStore.getState();
+    const style = styleRes.data as StyleRow | null;
+    const leftoverPrefs = Boolean(
+      onboarding.bodyShape || onboarding.styleVibes.length || onboarding.dressCodes.length,
+    );
+    // Brand-new accounts must not inherit another person's body/style answers.
+    // Keep an in-progress scan that already produced analysis for this session.
+    const hasForeignOnboarding =
+      isBrandNewProfile(profile?.created_at) &&
+      !style?.skin_tone &&
+      leftoverPrefs &&
+      !onboarding.analysis?.skin_tone;
+
+    if (hasForeignLocalItems || hasForeignOnboarding) {
+      const { clearUserScopedData } = await import('@/lib/session');
+      clearUserScopedData();
+      useWardrobeStore.setState({ ownerUserId: userId });
+    }
+
     if (profile) {
       useAuthStore.setState({
         fullName: profile.full_name || useAuthStore.getState().fullName,
         email: (profile.email || useAuthStore.getState().email).toLowerCase(),
-        avatarUri: profile.avatar_url ?? useAuthStore.getState().avatarUri,
+        avatarUri: profile.avatar_url,
       });
-      const step = profile.onboarding_step as OnboardingStep;
-      const patch: Partial<{
-        step: OnboardingStep;
-        location: {
-          city: string;
-          lat: number;
-          lng: number;
-        } | null;
-      }> = {};
-      if (step) patch.step = step;
       if (profile.city && profile.lat != null && profile.lng != null) {
-        patch.location = {
-          city: profile.city,
-          lat: profile.lat,
-          lng: profile.lng,
-        };
+        useOnboardingStore.setState({
+          location: {
+            city: profile.city,
+            lat: profile.lat,
+            lng: profile.lng,
+          },
+        });
       }
-      if (Object.keys(patch).length) useOnboardingStore.setState(patch);
     }
 
-    const style = styleRes.data as StyleRow | null;
-    if (style?.skin_tone) {
-      const previous = useOnboardingStore.getState().analysis;
+    const restoredAnalysis = style?.skin_tone
+      ? analysisFromStyleRow(style, useOnboardingStore.getState().analysis)
+      : useOnboardingStore.getState().analysis;
+    const restoredBody = style?.body_shape || useOnboardingStore.getState().bodyShape;
+    const restoredDress = style?.dress_code
+      ? style.dress_code.split(',').map((s) => s.trim()).filter(Boolean)
+      : useOnboardingStore.getState().dressCodes;
+    const restoredVibes =
+      style?.style_vibes && style.style_vibes.length > 0
+        ? style.style_vibes
+        : useOnboardingStore.getState().styleVibes;
+    const restoredArchetype =
+      useOnboardingStore.getState().styleArchetype ||
+      (restoredVibes.length ? deriveStyleArchetype(restoredVibes) : null);
+    const dnaComplete = Boolean(
+      restoredAnalysis?.skin_tone &&
+        (restoredArchetype || (restoredBody && restoredDress.length && restoredVibes.length)),
+    );
+
+    if (style?.skin_tone || restoredAnalysis?.skin_tone) {
       useOnboardingStore.setState({
-        analysis: analysisFromStyleRow(style, previous),
-        bodyShape: style.body_shape || useOnboardingStore.getState().bodyShape,
-        dressCodes: style.dress_code
-          ? style.dress_code.split(',').map((s) => s.trim()).filter(Boolean)
-          : useOnboardingStore.getState().dressCodes,
-        styleVibes:
-          style.style_vibes?.length > 0
-            ? style.style_vibes
-            : useOnboardingStore.getState().styleVibes,
+        analysis: restoredAnalysis,
+        bodyShape: restoredBody,
+        dressCodes: restoredDress,
+        styleVibes: restoredVibes,
+        styleArchetype: restoredArchetype,
       });
+    }
+
+    const localScan = useOnboardingStore.getState();
+    if (localScan.scanMode !== 'retake') {
+      const cloudStep = (profile?.onboarding_step as OnboardingStep | undefined) || localScan.step;
+      let nextStep = cloudStep;
+      if ((profile?.onboarding_step === 'done' || dnaComplete) && restoredAnalysis?.skin_tone) {
+        nextStep = 'done';
+      } else if (restoredAnalysis?.skin_tone && PRE_SCAN_STEPS.has(nextStep)) {
+        // Scan already saved for this account — resume after the result, do not rescan.
+        nextStep = 'result';
+      } else if (
+        !style?.skin_tone &&
+        !restoredAnalysis?.skin_tone &&
+        !PRE_SCAN_STEPS.has(nextStep) &&
+        nextStep !== 'done'
+      ) {
+        nextStep = localScan.faceCaptureUri || localScan.faceUri ? 'review' : 'skin_intro';
+      }
+      useOnboardingStore.setState({ step: nextStep, scanMode: 'onboarding' });
     }
 
     const prefs = prefsRes.data as PrefsRow | null;
@@ -435,16 +772,53 @@ export async function hydrateUserDataFromRemote(): Promise<void> {
       void useNotificationsStore.getState().syncSchedules();
     }
 
-    const wardrobeRows = (wardrobeRes.data as WardrobeRow[] | null) ?? [];
-    if (wardrobeRows.length && useWardrobeStore.getState().closetItems().length === 0) {
-      await hydrateWardrobeFromRemote(wardrobeRows);
-    } else if (useWardrobeStore.getState().closetItems().length > 0) {
-      void pushLocalClosetToCloud();
+    const outfitRows = (outfitsRes.data as OutfitUploadRow[] | null) ?? [];
+    const remoteWardrobeEmpty =
+      !outfitsRes.error &&
+      !wardrobeRes.error &&
+      outfitRows.length === 0 &&
+      wardrobeRows.length === 0;
+    const localWardrobeCount =
+      useWardrobeStore.getState().outfits.length +
+      useWardrobeStore.getState().closetItems().length;
+
+    // Cloud is empty after a full clear — drop the matching local copies instead of re-uploading them.
+    if (remoteWardrobeEmpty && localWardrobeCount > 0) {
+      useWardrobeStore.getState().resetWardrobeBuild();
+      useWardrobeStore.setState({ ownerUserId: userId });
+    } else {
+      if (outfitRows.length && useWardrobeStore.getState().outfits.length === 0) {
+        await hydrateOutfitsFromRemote(outfitRows);
+      } else if (useWardrobeStore.getState().outfits.length > 0) {
+        void pushLocalOutfitsToCloud();
+      }
+
+      const localAfterGuard = useWardrobeStore.getState().closetItems().length;
+      if (wardrobeRows.length && localAfterGuard === 0) {
+        await hydrateWardrobeFromRemote(wardrobeRows);
+      } else if (
+        localAfterGuard > 0 &&
+        useWardrobeStore.getState().ownerUserId === userId &&
+        !useWardrobeStore
+          .getState()
+          .closetItems()
+          .some((item) => itemPredatesProfile(item.addedAt, profile?.created_at))
+      ) {
+        void pushLocalClosetToCloud();
+      }
     }
+
+    await useWardrobeStore.getState().restoreRemoteRemixLooks();
+
+    markLocalDataOwner(userId);
 
     // Ensure profile exists first, then style DNA (FK), then prefs.
     const profileOk = await syncProfileFromLocal();
-    if (profileOk && useOnboardingStore.getState().hasCompletedStyleDna()) {
+    if (
+      profileOk &&
+      (useOnboardingStore.getState().hasCompletedStyleDna() ||
+        useOnboardingStore.getState().analysis?.skin_tone)
+    ) {
       await syncStyleProfileFromLocal();
     }
     await syncNotificationPrefsFromLocal();
@@ -491,4 +865,49 @@ export async function hydrateUserDataFromRemote(): Promise<void> {
   } catch (e) {
     logSyncError('hydrateUserDataFromRemote', e);
   }
+}
+
+let restoreInFlight: Promise<void> | null = null;
+
+/** Bind local stores to the signed-in user and pull that account's cloud data. */
+export async function restoreSignedInUser(): Promise<void> {
+  if (restoreInFlight) return restoreInFlight;
+  restoreInFlight = (async () => {
+    const userId = useAuthStore.getState().userId;
+    if (!userId) {
+      useAuthStore.setState({ cloudReady: true });
+      return;
+    }
+    useAuthStore.setState({ cloudReady: false });
+    const { bindLocalDataToUser } = await import('@/lib/session');
+    await bindLocalDataToUser(userId);
+    await hydrateUserDataFromRemote();
+    useAuthStore.setState({ cloudReady: true });
+  })().finally(() => {
+    restoreInFlight = null;
+  });
+  return restoreInFlight;
+}
+
+export async function waitForCloudReady(timeoutMs = 20000): Promise<void> {
+  if (useAuthStore.getState().cloudReady) return;
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      unsub();
+      resolve();
+    }, timeoutMs);
+    const unsub = useAuthStore.subscribe((state) => {
+      if (!state.cloudReady) return;
+      clearTimeout(timer);
+      unsub();
+      resolve();
+    });
+  });
+}
+
+export async function flushUserDataToCloud(): Promise<void> {
+  await syncOnboardingToCloud();
+  await pushLocalClosetToCloud();
+  await pushLocalOutfitsToCloud();
+  await syncNotificationPrefsFromLocal();
 }

@@ -9,7 +9,6 @@ import {
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { FlatLay } from '@/components/look/FlatLay';
 import { LookSkeleton } from '@/components/look/LookSkeleton';
 import { LookSlotCards } from '@/components/look/LookSlotCards';
 import { PaywallSheet } from '@/components/look/PaywallSheet';
@@ -17,9 +16,8 @@ import { TodayOutfitHero } from '@/components/look/TodayOutfitHero';
 import { WeatherTipRow } from '@/components/look/WeatherTipRow';
 import { Button } from '@/components/ui/Button';
 import { ScreenHeader } from '@/components/ui/ScreenHeader';
-import { formatLookDate, isValidLook, itemsForLook } from '@/data/mock-looks';
+import { formatLookDate, isValidLook } from '@/data/mock-looks';
 import { FIRST_UPLOAD_TARGET } from '@/lib/constants';
-import { isPinnedRemixLook } from '@/lib/daily-look-from-closet';
 import { canonicalSaveIdForDailyLook } from '@/lib/saved-looks';
 import { resolveTodayHeroUri } from '@/lib/today-look-uri';
 import { safeBack } from '@/lib/nav';
@@ -40,7 +38,13 @@ export default function TodayLookScreen() {
   const markWorn = useLookStore((s) => s.markWorn);
   const clearError = useLookStore((s) => s.clearError);
   const generateLook = useLookStore((s) => s.generateLook);
-  const outfits = useWardrobeStore((s) => s.outfits);
+  const storedOutfits = useWardrobeStore((s) => s.outfits);
+  const manualItems = useWardrobeStore((s) => s.manualItems);
+  const closetRevision = `${storedOutfits.length}:${manualItems.length}`;
+  const outfits = useMemo(() => {
+    void closetRevision;
+    return useWardrobeStore.getState().lookOutfits();
+  }, [closetRevision]);
   const wardrobeHydrated = useWardrobeStore((s) => s.hasHydrated);
   const uploaded = outfits.length;
 
@@ -51,20 +55,18 @@ export default function TodayLookScreen() {
   // Subscribe to savedLookIds so hearts stay in sync with Looks / Journal.
   const saved = Boolean(saveId && savedLookIds.includes(saveId));
   const wardrobeTooSmall = error === 'WARDROBE_TOO_SMALL' || uploaded < 1;
-  const pinnedRemix = isPinnedRemixLook(look);
 
   // Identical resolver to Home dashboard.
   const heroUri = useMemo(
-    () => (pinnedRemix ? undefined : resolveTodayHeroUri(look, outfits)),
-    [pinnedRemix, look, outfits],
+    () => resolveTodayHeroUri(look, outfits) || look?.heroImageUri,
+    [look, outfits],
   );
-  const remixItems = pinnedRemix && look ? itemsForLook(look) : [];
-  const hasVisual = pinnedRemix ? remixItems.length > 0 : Boolean(heroUri);
+  const hasVisual = Boolean(heroUri);
 
   const showSkeleton =
     ((!hasHydrated || !wardrobeHydrated) && !hasVisual) ||
     (!look && !failed && !wardrobeTooSmall) ||
-    (isGenerating && !hasVisual && !pinnedRemix);
+    (isGenerating && !hasVisual);
 
   const load = useCallback(async () => {
     setFailed(false);
@@ -134,28 +136,14 @@ export default function TodayLookScreen() {
           <LookSkeleton />
         ) : look && hasVisual ? (
           <>
-            <Text style={styles.fromCloset}>
-              {pinnedRemix ? 'Same look you selected' : 'From your wardrobe'}
-            </Text>
-            {pinnedRemix ? (
-              <FlatLay
-                items={remixItems}
-                title={look.title}
-                saved={saved}
-                onToggleSave={() => toggleSave(look)}
-                showBrandMark={false}
-                aspectRatio={0.78}
-                imageContentFit="cover"
-              />
-            ) : (
-              <TodayOutfitHero
-                imageUri={heroUri!}
-                title={look.title}
-                saved={saved}
-                onToggleSave={() => toggleSave(look)}
-                aspectRatio={0.78}
-              />
-            )}
+            <Text style={styles.fromCloset}>From your wardrobe</Text>
+            <TodayOutfitHero
+              imageUri={heroUri!}
+              title={look.title}
+              saved={saved}
+              onToggleSave={() => toggleSave(look)}
+              aspectRatio={0.78}
+            />
             <LookSlotCards look={look} />
             <WeatherTipRow
               tempF={look.weather.tempF}
@@ -195,10 +183,10 @@ export default function TodayLookScreen() {
             <Text style={styles.subtitle}>
               Today&apos;s Look shows one real outfit photo from your wardrobe — not stock images.
               {uploaded < FIRST_UPLOAD_TARGET
-                ? ` Add outfit photos to get started (${uploaded}/${FIRST_UPLOAD_TARGET}).`
+                ? ` Add clothing items to get started (${uploaded}/${FIRST_UPLOAD_TARGET}).`
                 : ''}
             </Text>
-            <Button label="Add Outfit Photos" onPress={() => router.push('/upload/first')} />
+            <Button label="Add Clothing Items" onPress={() => router.push('/upload/first')} />
           </View>
         ) : (
           <View style={styles.empty}>

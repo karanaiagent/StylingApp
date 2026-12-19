@@ -6,12 +6,9 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { LookGridCard } from '@/components/looks/LookGridCard';
 import { Button } from '@/components/ui/Button';
-import {
-  filterRemixLooks,
-  isUserBackedRemixLook,
-  type RemixFilter,
-} from '@/data/mock-remix-looks';
-import { FIRST_UPLOAD_TARGET } from '@/lib/constants';
+import { filterRemixLooks, type RemixFilter } from '@/data/mock-remix-looks';
+import { FIRST_UPLOAD_TARGET, REMIX_MATCH_VERSION } from '@/lib/constants';
+import { resolvedLookCoverUri } from '@/lib/look-cover';
 import { computeWardrobeGaps } from '@/lib/wardrobe-gaps';
 import { useOnboardingStore } from '@/stores/onboarding';
 import { useWardrobeStore } from '@/stores/wardrobe';
@@ -29,8 +26,11 @@ export default function LooksScreen() {
   const outfits = useWardrobeStore((s) => s.outfits);
   const remixLooks = useWardrobeStore((s) => s.remixLooks);
   const remixStatus = useWardrobeStore((s) => s.remixStatus);
+  const lookReviewAccepted = useWardrobeStore((s) => s.lookReviewAccepted);
+  const remixError = useWardrobeStore((s) => s.remixError);
   const ensureRemixLooks = useWardrobeStore((s) => s.ensureRemixLooks);
-  const rebuildRemixLooks = useWardrobeStore((s) => s.rebuildRemixLooks);
+  const acceptFirstLookAndGenerateRest = useWardrobeStore((s) => s.acceptFirstLookAndGenerateRest);
+  const startRemixGeneration = useWardrobeStore((s) => s.startRemixGeneration);
   const toggleSaveLook = useWardrobeStore((s) => s.toggleSaveLook);
   const isLookSaved = useWardrobeStore((s) => s.isLookSaved);
   const analysis = useOnboardingStore((s) => s.analysis);
@@ -46,30 +46,31 @@ export default function LooksScreen() {
     return computeWardrobeGaps(items, palette, 3).length;
   }, [analysis, closetRevision]);
 
-  const needsPieceRemix =
-    outfits.length >= FIRST_UPLOAD_TARGET &&
-    (remixLooks.length === 0 || !remixLooks.every(isUserBackedRemixLook));
+  const uploadedCount = useWardrobeStore((s) => s.uploadedCount);
+  const lookSourceCount = uploadedCount();
+  const generatedLooks = useMemo(
+    () =>
+      remixLooks.filter(
+        (look) => look.matchVersion === REMIX_MATCH_VERSION && Boolean(resolvedLookCoverUri(look)),
+      ),
+    [remixLooks],
+  );
 
   useEffect(() => {
     void ensureRemixLooks();
-  }, [ensureRemixLooks, hasHydrated, outfits.length, deletedItemIds.length]);
+  }, [ensureRemixLooks, hasHydrated, lookSourceCount, deletedItemIds.length]);
 
-  useEffect(() => {
-    // Upgrade old whole-outfit collages → garment mix-and-match looks.
-    if (!needsPieceRemix) return;
-    void rebuildRemixLooks();
-  }, [needsPieceRemix, rebuildRemixLooks]);
-
-  const looks = useMemo(() => filterRemixLooks(filter, remixLooks), [filter, remixLooks]);
-  const ready =
-    remixStatus === 'ready' &&
-    remixLooks.length > 0 &&
-    remixLooks.every(isUserBackedRemixLook);
+  const looks = useMemo(
+    () => filterRemixLooks(filter, generatedLooks),
+    [filter, generatedLooks],
+  );
+  const ready = remixStatus === 'ready' && generatedLooks.length > 0;
+  const reviewing = remixStatus === 'review' && generatedLooks.length > 0;
   const loading =
     !hasHydrated ||
-    remixStatus === 'generating' ||
-    needsPieceRemix ||
-    (outfits.length >= FIRST_UPLOAD_TARGET && !ready);
+    (lookSourceCount >= FIRST_UPLOAD_TARGET &&
+      generatedLooks.length === 0 &&
+      remixStatus === 'generating');
 
 
   return (
@@ -99,25 +100,33 @@ export default function LooksScreen() {
       </Text>
       <Text style={styles.subtitle}>
         {ready
-          ? `${remixLooks.length} new combinations from clothes you already own — not a new wardrobe.`
-          : 'Upload a few outfit photos. We remix what you already own into fresh looks.'}
+          ? `${generatedLooks.length} new looks from the items you uploaded — each look in its own image.`
+          : reviewing
+            ? 'Review this first look. If the clothes match what you uploaded, generate the rest.'
+            : 'Upload 15 clothing items. We create up to 25 new looks, each shown as one complete outfit.'}
       </Text>
 
       {loading ? (
         <View style={styles.empty}>
           <ActivityIndicator color={colors.primary} />
-          <Text style={styles.emptyTitle}>Mixing your wardrobe…</Text>
+          <Text style={styles.emptyTitle}>Creating your first look…</Text>
           <Text style={styles.subtitle}>
-            Cropping pieces from your photos, then mixing tops, bottoms, and shoes you already own.
+            Tagging your clothing items and generating one complete outfit image.
           </Text>
         </View>
-      ) : !ready ? (
+      ) : remixError && generatedLooks.length === 0 ? (
         <View style={styles.empty}>
-          <Text style={styles.emptyTitle}>Upload outfits to get looks</Text>
+          <Text style={styles.emptyTitle}>Could not create looks</Text>
+          <Text style={styles.subtitle}>{remixError}</Text>
+          <Button label="Try Again" onPress={() => void startRemixGeneration()} />
+        </View>
+      ) : !ready && !reviewing ? (
+        <View style={styles.empty}>
+          <Text style={styles.emptyTitle}>Upload clothing items to get looks</Text>
           <Text style={styles.subtitle}>
-            Add 15 outfit photos so we can remix your closet into personalised looks.
+            Add {FIRST_UPLOAD_TARGET} individual items so we can create new outfits from those clothes.
           </Text>
-          <Button label="Add Outfit Photo" onPress={() => router.push('/upload/first')} />
+          <Button label="Add Clothing Item" onPress={() => router.push('/upload/first')} />
         </View>
       ) : (
         <>
@@ -153,6 +162,16 @@ export default function LooksScreen() {
               );
             })}
           </View>
+
+          {reviewing ? (
+            <Button
+              label="Generate remaining looks"
+              onPress={() => void acceptFirstLookAndGenerateRest()}
+            />
+          ) : null}
+          {lookReviewAccepted && generatedLooks.length > 0 && generatedLooks.length < remixLooks.length ? (
+            <Text style={styles.subtitle}>Generating the remaining looks, one outfit at a time…</Text>
+          ) : null}
 
           <FlatList
             style={styles.list}

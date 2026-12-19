@@ -14,15 +14,15 @@ export function WardrobeBuildCard({ uploaded, onAddPhoto }: WardrobeBuildCardPro
   return (
     <View style={styles.card}>
       <Text style={styles.eyebrow}>BUILD YOUR WARDROBE</Text>
-      <Text style={styles.title}>Upload {FIRST_UPLOAD_TARGET} outfits</Text>
+      <Text style={styles.title}>Upload {FIRST_UPLOAD_TARGET} clothing items</Text>
       <Text style={styles.body}>
-        Upload {FIRST_UPLOAD_TARGET} outfit photos to unlock {REMIX_LOOK_COUNT} personalised looks
-        from your Style DNA.
+        Upload {FIRST_UPLOAD_TARGET} individual clothing items to unlock {REMIX_LOOK_COUNT} new looks.
+        Each look is one complete outfit worn by a model.
       </Text>
       <View style={styles.ringWrap}>
         <UploadProgressRing uploaded={uploaded} size={140} />
       </View>
-      <Button label="Add Outfit Photo" icon="camera-outline" onPress={onAddPhoto} />
+      <Button label="Add Clothing Item" icon="camera-outline" onPress={onAddPhoto} />
     </View>
   );
 }

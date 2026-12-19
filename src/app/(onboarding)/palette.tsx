@@ -1,19 +1,27 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
 import { ColorPill } from '@/components/onboarding/ColorPill';
 import { OnboardingScaffold } from '@/components/onboarding/OnboardingScaffold';
-import { MOCK_SKIN_ANALYSIS } from '@/data/mock-style-profile';
 import { paletteGroupLabels } from '@/lib/analyze-skin';
 import { useOnboardingStore } from '@/stores/onboarding';
 import { colors, spacing, typography } from '@/theme/tokens';
 
 export default function PaletteScreen() {
   const router = useRouter();
-  const analysis = useOnboardingStore((s) => s.analysis) ?? MOCK_SKIN_ANALYSIS;
+  const analysis = useOnboardingStore((s) => s.analysis);
   const setStep = useOnboardingStore((s) => s.setStep);
   const [tooltip, setTooltip] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!analysis) {
+      router.replace('/(onboarding)/skin-intro');
+    }
+  }, [analysis, router]);
+
+  if (!analysis) return null;
+
   const labels = paletteGroupLabels(analysis);
 
   const rich = analysis.best_colors.filter((c) => c.group === 'rich_warm');

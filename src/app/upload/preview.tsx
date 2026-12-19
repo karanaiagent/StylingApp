@@ -59,7 +59,11 @@ export default function OutfitPreviewScreen() {
       </View>
 
       <Text style={styles.title}>Does this look good?</Text>
-      <Text style={styles.body}>Make sure your full outfit is visible and clean.</Text>
+      <Text style={styles.body}>
+        {flow === 'daily'
+          ? 'Make sure your full outfit is visible and clean.'
+          : 'Make sure this photo shows one clothing item clearly.'}
+      </Text>
 
       <View style={styles.preview}>
         {uri ? (

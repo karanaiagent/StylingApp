@@ -21,6 +21,7 @@ export default function UploadCompleteScreen() {
   const insets = useSafeAreaInsets();
   const outfits = useWardrobeStore((s) => s.outfits);
   const remixStatus = useWardrobeStore((s) => s.remixStatus);
+  const remixError = useWardrobeStore((s) => s.remixError);
   const startRemixGeneration = useWardrobeStore((s) => s.startRemixGeneration);
   const scale = useSharedValue(0.92);
 
@@ -37,7 +38,7 @@ export default function UploadCompleteScreen() {
   }, [startRemixGeneration]);
 
   useEffect(() => {
-    if (remixStatus !== 'ready') return;
+    if (remixStatus !== 'ready' && remixStatus !== 'review') return;
     const id = setTimeout(() => {
       router.replace('/upload/remix-ready');
     }, 900);
@@ -63,10 +64,12 @@ export default function UploadCompleteScreen() {
         <Animated.View style={[styles.gift, giftStyle]}>
           <Ionicons name="gift-outline" size={42} color={colors.gold} />
         </Animated.View>
-        <Text style={styles.badge}>15 OUTFITS UPLOADED SUCCESSFULLY</Text>
+        <Text style={styles.badge}>{outfits.length} ITEMS UPLOADED SUCCESSFULLY</Text>
         <Text style={styles.title}>You&apos;re All Set!</Text>
         <Text style={styles.body}>
-          We&apos;re now creating {REMIX_LOOK_COUNT} new looks using your Style DNA.
+          {remixError
+            ? remixError
+            : `We're creating the first look from your uploaded items. You can review it before the other ${REMIX_LOOK_COUNT - 1} looks are generated.`}
         </Text>
 
         <View style={styles.thumbs}>

@@ -7,23 +7,28 @@ import {
   isUserBackedRemixLook,
   type RemixLook,
 } from '@/data/mock-remix-looks';
-import { FIRST_UPLOAD_TARGET, SOFT_DELETE_UNDO_MS } from '@/lib/constants';
+import { FIRST_UPLOAD_TARGET, REMIX_MATCH_VERSION, SOFT_DELETE_UNDO_MS } from '@/lib/constants';
+import { generateLookImage } from '@/lib/api/generate-look';
+import {
+  clearRemoteRemixLooks,
+  fetchRemoteRemixLooks,
+  pieceSnapshotForLook,
+  upsertPendingRemixLook,
+} from '@/lib/api/looks-sync';
+import { remoteIdForLocal } from '@/lib/api/remote-ids';
+import { uploadUserImage } from '@/lib/api/storage';
+import { lookCoverImageId, resolvedLookCoverUri } from '@/lib/look-cover';
 import {
   ANALYSIS_VERSION,
+  ItemTagError,
   analyzeOutfitPhotoAsync,
+  isFallbackItemLabel,
   type AnalyzedPiece,
   type ColorFamily,
   type OccasionAffinity,
   type PieceCategory,
   type StyleFamily,
 } from '@/lib/outfit-analysis';
-import { cropAndSaveZone, zonesForOutfitIndex } from '@/lib/piece-crops';
-import {
-  hardDeleteWardrobeItemsRemote,
-  restoreWardrobeItemRemote,
-  softDeleteWardrobeItemRemote,
-  syncWardrobeItemToCloud,
-} from '@/lib/api/user-data';
 import { computeWardrobeGaps } from '@/lib/wardrobe-gaps';
 import {
   pieceToWardrobeItem,
@@ -45,7 +50,46 @@ import {
   saveWardrobeImage,
   wardrobeImageRef,
 } from '@/lib/wardrobe-image-store';
+import { useAuthStore } from '@/stores/auth';
 import { useOnboardingStore } from '@/stores/onboarding';
+
+async function syncWardrobeItemToCloud(
+  ...args: Parameters<
+    typeof import('@/lib/api/user-data').syncWardrobeItemToCloud
+  >
+) {
+  const mod = await import('@/lib/api/user-data');
+  return mod.syncWardrobeItemToCloud(...args);
+}
+
+async function softDeleteWardrobeItemRemote(localId: string) {
+  const mod = await import('@/lib/api/user-data');
+  return mod.softDeleteWardrobeItemRemote(localId);
+}
+
+async function restoreWardrobeItemRemote(localId: string) {
+  const mod = await import('@/lib/api/user-data');
+  return mod.restoreWardrobeItemRemote(localId);
+}
+
+async function hardDeleteWardrobeItemsRemote(localIds: string[]) {
+  const mod = await import('@/lib/api/user-data');
+  return mod.hardDeleteWardrobeItemsRemote(localIds);
+}
+
+async function syncOutfitUploadToCloud(
+  outfit: Parameters<
+    typeof import('@/lib/api/user-data').syncOutfitUploadToCloud
+  >[0],
+) {
+  const mod = await import('@/lib/api/user-data');
+  return mod.syncOutfitUploadToCloud(outfit);
+}
+
+async function deleteOutfitUploadRemote(localId: string) {
+  const mod = await import('@/lib/api/user-data');
+  return mod.deleteOutfitUploadRemote(localId);
+}
 
 export type UploadedOutfit = {
   id: string;
@@ -60,7 +104,7 @@ export type UploadedOutfit = {
   analysisVersion?: number;
 };
 
-export type RemixStatus = 'locked' | 'generating' | 'ready';
+export type RemixStatus = 'locked' | 'generating' | 'review' | 'ready';
 
 type WardrobeState = {
   outfits: UploadedOutfit[];
@@ -70,17 +114,23 @@ type WardrobeState = {
   /** Snapshots for saves that are not live remix rows (Today / Journal). */
   savedSnapshots: Record<string, SavedLookSnapshot>;
   remixStatus: RemixStatus;
+  remixError: string | null;
+  lookReviewAccepted: boolean;
   hasHydrated: boolean;
   /** Soft-deleted closet item ids (Undo within ~5s / until hard purge). */
   deletedItemIds: string[];
   /** Items added via single-item wardrobe add flow. */
   manualItems: WardrobeItem[];
+  /** Auth user this local closet belongs to — never reuse across accounts. */
+  ownerUserId: string | null;
   setHasHydrated: (value: boolean) => void;
   uploadedCount: () => number;
   remainingUploads: () => number;
   isWardrobeReady: () => boolean;
   allPieces: () => AnalyzedPiece[];
   closetItems: () => WardrobeItem[];
+  /** Outfit photos when present; otherwise restored closet pieces as look sources. */
+  lookOutfits: () => UploadedOutfit[];
   closetItemsByGroup: (group: WardrobeGroup) => WardrobeItem[];
   getClosetItem: (id: string) => WardrobeItem | undefined;
   wardrobeSummary: () => {
@@ -112,6 +162,8 @@ type WardrobeState = {
   startRemixGeneration: () => Promise<void>;
   rebuildRemixLooks: () => Promise<void>;
   ensureRemixLooks: () => Promise<void>;
+  acceptFirstLookAndGenerateRest: () => Promise<void>;
+  restoreRemoteRemixLooks: () => Promise<void>;
   toggleSaveLook: (lookId: string, snapshot?: SavedLookSnapshot) => void;
   isLookSaved: (lookId: string) => boolean;
   getSavedLooks: () => RemixLook[];
@@ -143,6 +195,10 @@ function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function hasGeneratedCover(look: RemixLook) {
+  return Boolean(resolvedLookCoverUri(look));
+}
+
 function stripHeavyUris(uri: string, outfitId: string) {
   // Always persist stable refs — absolute file:// paths break when the app
   // container UUID changes on mobile (Expo Go updates / reinstalls).
@@ -165,8 +221,10 @@ function toPersistableOutfit(outfit: UploadedOutfit): UploadedOutfit {
 }
 
 function toPersistableLook(look: RemixLook): RemixLook {
+  const coverId = lookCoverImageId(look.id);
   return {
     ...look,
+    coverUri: look.coverUri ? stripHeavyUris(look.coverUri, coverId) : '',
     pieces: (look.pieces ?? []).map((piece) => ({
       ...piece,
       imageUri: stripHeavyUris(piece.imageUri || '', piece.id),
@@ -189,8 +247,10 @@ function resolvePieceUri(
 }
 
 function restoreLookImageUris(look: RemixLook, outfits: UploadedOutfit[]): RemixLook {
+  const coverUri = resolvedLookCoverUri(look);
   return {
     ...look,
+    coverUri,
     pieces: (look.pieces ?? []).map((piece) => ({
       ...piece,
       imageUri: resolvePieceUri(piece, outfits),
@@ -227,34 +287,35 @@ function withAnalyses(outfits: UploadedOutfit[]) {
   return withRenderUris(outfits);
 }
 
-function outfitsNeedCropRefresh(outfits: UploadedOutfit[]) {
-  // Only rebuild when an upload has no pieces. Existing pieces are never replaced
-  // (re-cropping zones was swapping trousers for dresses on refresh).
-  return outfits.some((outfit) => !(outfit.pieces && outfit.pieces.length > 0));
+function outfitsNeedRetag(outfits: UploadedOutfit[]) {
+  return outfits.some(
+    (outfit) =>
+      outfit.analysisVersion !== ANALYSIS_VERSION ||
+      outfit.pieces?.length !== 1 ||
+      outfit.pieces[0]?.analysisVersion !== ANALYSIS_VERSION ||
+      isFallbackItemLabel(outfit.pieces[0]?.label) ||
+      !outfit.pieces[0]?.colorName,
+  );
 }
 
-/**
- * Existing closet pieces are identity-stable. Refresh may restore missing crop
- * bytes, but must never rebuild zone layouts (that replaced trousers with dresses).
- */
-async function restorePieceImage(
-  piece: AnalyzedPiece,
-  sourceUri: string,
-  outfitIndex: number,
-  outfit: UploadedOutfit,
-): Promise<string> {
-  const resolved = resolvePieceUri(piece, [{ ...outfit, uri: sourceUri }]);
-  if (resolved && !isWardrobeImageRef(resolved)) return resolved;
-
-  const zones = zonesForOutfitIndex(outfitIndex);
-  const zone =
-    zones.find((row) => row.category === piece.category) ||
-    zones.find((row) => row.label.toLowerCase() === piece.label.toLowerCase()) ||
-    zones[0];
-  if (!zone || !sourceUri) return sourceUri || piece.imageUri || '';
-
-  const stored = await cropAndSaveZone(sourceUri, zone, piece.id);
-  return resolveOutfitRenderUri(piece.id, stored) || stored || sourceUri;
+async function uploadOutfitForTagging(outfitId: string, uri: string) {
+  const userId = useAuthStore.getState().userId;
+  if (!userId) {
+    throw new ItemTagError('Please sign in to upload clothing items.');
+  }
+  const remoteId = await remoteIdForLocal(userId, outfitId);
+  const uploaded = await uploadUserImage({
+    bucket: 'outfits',
+    userId,
+    localUri: uri,
+    relativePath: `${remoteId}.jpg`,
+    contentType: 'image/jpeg',
+    upsert: true,
+  });
+  if (!uploaded.ok) {
+    throw new ItemTagError(uploaded.error || 'Could not upload this clothing item.');
+  }
+  return uploaded.data.path;
 }
 
 async function reanalyzeOutfits(outfits: UploadedOutfit[]): Promise<UploadedOutfit[]> {
@@ -262,34 +323,31 @@ async function reanalyzeOutfits(outfits: UploadedOutfit[]): Promise<UploadedOutf
   for (let index = 0; index < outfits.length; index += 1) {
     const outfit = outfits[index]!;
     const sourceUri = resolveOutfitRenderUri(outfit.id, outfit.uri) || outfit.uri;
+    const alreadyTagged =
+      outfit.analysisVersion === ANALYSIS_VERSION &&
+      outfit.pieces?.length === 1 &&
+      outfit.pieces[0]?.analysisVersion === ANALYSIS_VERSION &&
+      !isFallbackItemLabel(outfit.pieces[0]?.label) &&
+      Boolean(outfit.pieces[0]?.colorName);
 
-    // Keep every existing piece id/tag/image identity — colour edits must survive refresh.
-    if (outfit.pieces?.length) {
-      const pieces: AnalyzedPiece[] = [];
-      for (const piece of outfit.pieces) {
-        const imageUri = await restorePieceImage(piece, sourceUri, index, outfit);
-        pieces.push({
-          ...piece,
-          imageUri,
-          analysisVersion: ANALYSIS_VERSION,
-        });
-      }
+    if (alreadyTagged) {
+      const piece = outfit.pieces[0]!;
       next.push({
         ...outfit,
         uri: sourceUri,
-        pieces,
-        dominantColors:
-          outfit.dominantColors?.length > 0
-            ? outfit.dominantColors
-            : pieces.slice(0, 2).map((piece) => piece.color),
-        analysisVersion: ANALYSIS_VERSION,
+        pieces: [
+          {
+            ...piece,
+            imageUri: resolvePieceUri(piece, [{ ...outfit, uri: sourceUri }]) || sourceUri,
+          },
+        ],
         status: 'ready',
       });
       continue;
     }
 
-    // First analysis only when an upload has no pieces yet.
-    const analysis = await analyzeOutfitPhotoAsync(outfit.id, sourceUri, index);
+    const imagePath = await uploadOutfitForTagging(outfit.id, sourceUri);
+    const analysis = await analyzeOutfitPhotoAsync(outfit.id, sourceUri, index, imagePath);
     next.push({
       ...outfit,
       uri: sourceUri,
@@ -304,6 +362,36 @@ async function reanalyzeOutfits(outfits: UploadedOutfit[]): Promise<UploadedOutf
   return next;
 }
 
+async function snapshotPathsForLook(look: RemixLook) {
+  const userId = useAuthStore.getState().userId;
+  if (!userId) return [];
+  const paths = new Map<string, string>();
+  for (const piece of look.pieces ?? []) {
+    const localId = piece.outfitId.startsWith('manual-') ? piece.id : piece.outfitId;
+    const remoteId = await remoteIdForLocal(userId, localId);
+    paths.set(piece.id, `${userId}/${remoteId}.jpg`);
+  }
+  return pieceSnapshotForLook(look, (piece) => paths.get(piece.id) ?? null).map((snap) => ({
+    ...snap,
+    bucket: snap.outfitId.startsWith('manual-') ? ('items' as const) : ('outfits' as const),
+    imagePath: snap.outfitId.startsWith('manual-')
+      ? `${userId}/${paths.get(snap.id)?.split('/').pop()}`
+      : snap.imagePath,
+  }));
+}
+
+async function saveGeneratedCover(lookId: string, coverUrl: string) {
+  const coverId = lookCoverImageId(lookId);
+  try {
+    const stored = await saveWardrobeImage(coverId, coverUrl);
+    return resolveOutfitRenderUri(coverId, stored) || coverUrl;
+  } catch {
+    return coverUrl;
+  }
+}
+
+let remixGenerationLock: Promise<void> | null = null;
+
 function manualAsPieces(items: WardrobeItem[]): AnalyzedPiece[] {
   return items.map((item) => ({
     id: item.id,
@@ -315,6 +403,8 @@ function manualAsPieces(items: WardrobeItem[]): AnalyzedPiece[] {
     category: item.category,
     label: item.label,
     color: item.color,
+    colorName: item.colorName,
+    pattern: item.pattern,
     style: (item.style as StyleFamily) || 'smart',
     focus: item.focus || 'center',
     occasions: {
@@ -327,13 +417,69 @@ function manualAsPieces(items: WardrobeItem[]): AnalyzedPiece[] {
   }));
 }
 
+function closetItemToOutfit(item: WardrobeItem): UploadedOutfit {
+  const occasion = (item.occasion || '').toLowerCase();
+  const primaryOccasion: keyof OccasionAffinity = occasion.includes('work')
+    ? 'Work'
+    : occasion.includes('date')
+      ? 'Date'
+      : occasion.includes('weekend')
+        ? 'Weekend'
+        : 'Casual';
+  const piece: AnalyzedPiece = {
+    id: item.id,
+    outfitId: item.outfitId || `manual-${item.id}`,
+    imageUri: item.imageUri,
+    category: item.category,
+    label: item.label,
+    color: item.color,
+    colorName: item.colorName,
+    pattern: item.pattern,
+    style: (item.style as StyleFamily) || 'smart',
+    focus: item.focus || 'center',
+    occasions: { Casual: 0.9, Work: 0.8, Date: 0.7, Weekend: 0.9 },
+    analysisVersion: ANALYSIS_VERSION,
+  };
+  return {
+    id: piece.outfitId,
+    uri: item.imageUri,
+    createdAt: item.addedAt,
+    status: 'ready',
+    pieces: [piece],
+    dominantColors: [item.color],
+    primaryOccasion,
+    style: piece.style,
+    analysisVersion: ANALYSIS_VERSION,
+  };
+}
+
+function completeOutfitsForLooks(outfits: UploadedOutfit[]): UploadedOutfit[] {
+  return withAnalyses(outfits).filter((outfit) => Boolean(outfit.uri));
+}
+
+function sourceOutfitsForLooks(state: {
+  outfits: UploadedOutfit[];
+  closetItems: () => WardrobeItem[];
+}): UploadedOutfit[] {
+  const outfits = completeOutfitsForLooks(state.outfits);
+  if (outfits.length) return outfits;
+  return state.closetItems().filter((item) => Boolean(item.imageUri)).map(closetItemToOutfit);
+}
+
+function lookSourceCount(state: {
+  outfits: UploadedOutfit[];
+  closetItems: () => WardrobeItem[];
+}) {
+  if (state.outfits.length > 0) return state.outfits.length;
+  return state.closetItems().length;
+}
+
 function looksAreMatched(
   looks: RemixLook[],
   outfits: UploadedOutfit[],
   deletedItemIds: string[] = [],
 ) {
-  if (outfits.length < FIRST_UPLOAD_TARGET) return false;
-  if (outfitsNeedCropRefresh(outfits)) return false;
+  if (outfits.length < 1) return false;
   if (looks.length < 1) return false;
   if (!looks.every(isUserBackedRemixLook)) return false;
   if (deletedItemIds.length) {
@@ -447,65 +593,198 @@ function scrubDailyLooksForDeleted(deletedIds: string[]) {
   });
 }
 
+async function generateLooksSequentially(
+  get: () => WardrobeState,
+  set: (partial: Partial<WardrobeState>) => void,
+  limit: number,
+) {
+  const pending = get().remixLooks.filter((look) => !hasGeneratedCover(look));
+  const batch = pending.slice(0, Math.max(0, limit));
+  for (const look of batch) {
+    const snapshot = await snapshotPathsForLook(look);
+    const saved = await upsertPendingRemixLook(look, snapshot);
+    if (!saved) {
+      set({ remixError: 'Could not save this look to your account.' });
+      continue;
+    }
+    const generated = await generateLookImage(look.id);
+    if (!generated.ok) {
+      set({ remixError: generated.error });
+      if (!generated.error.toLowerCase().includes('try again')) break;
+      continue;
+    }
+    const coverUri = await saveGeneratedCover(look.id, generated.coverUrl);
+    set({
+      remixLooks: get().remixLooks.map((row) =>
+        row.id === look.id ? { ...row, coverUri } : row,
+      ),
+      remixError: null,
+    });
+  }
+}
+
 async function buildLooksFromState(
   get: () => WardrobeState,
   set: (partial: Partial<WardrobeState>) => void,
   waitMs: number,
 ) {
-  if (get().outfits.length < FIRST_UPLOAD_TARGET) return;
-  set({ remixStatus: 'generating' });
-  await delay(waitMs);
-  const deleted = new Set(get().deletedItemIds);
-  const current = get().outfits;
-  // Only re-crop when analysis is stale — otherwise keep edited tags intact.
-  const analyzed = outfitsNeedCropRefresh(current)
-    ? await reanalyzeOutfits(current)
-    : withAnalyses(current);
-  // Persist full analyses (for Undo), but remix only from non-deleted pieces.
-  const outfitsForRemix = outfitsWithoutDeleted(analyzed, deleted);
-  const extras = manualAsPieces(
-    get().manualItems.filter((item) => !deleted.has(item.id)),
-  );
-  const remixLooks = generateRemixLooks(
-    outfitsForRemix,
-    extras,
-    readStylePrefs(),
-  ).map((look) => restoreLookImageUris(look, analyzed));
-  const purged = purgeSavedForDeleted(
-    get().savedLookIds,
-    get().savedSnapshots,
-    remixLooks,
-    deleted,
-  );
-  set({
-    outfits: analyzed,
-    remixStatus: 'ready',
-    remixLooks,
-    savedLookIds: purged.savedLookIds,
-    savedSnapshots: purged.savedSnapshots,
-  });
+  if (remixGenerationLock) {
+    await remixGenerationLock;
+    return;
+  }
+
+  const run = (async () => {
+    const fromUploads = get().outfits.length > 0;
+    if (lookSourceCount(get()) < FIRST_UPLOAD_TARGET) return;
+    set({ remixStatus: 'generating', remixError: null });
+    if (
+      !get().remixLooks.some(
+        (look) => look.matchVersion === REMIX_MATCH_VERSION && hasGeneratedCover(look),
+      )
+    ) {
+      await clearRemoteRemixLooks();
+    }
+    await delay(waitMs);
+    const deleted = new Set(get().deletedItemIds);
+    const current = fromUploads
+      ? completeOutfitsForLooks(get().outfits)
+      : sourceOutfitsForLooks(get());
+
+    let analyzed = current;
+    try {
+      analyzed =
+        fromUploads && outfitsNeedRetag(current)
+          ? await reanalyzeOutfits(current)
+          : withAnalyses(current);
+    } catch (error) {
+      const message =
+        error instanceof ItemTagError
+          ? error.message
+          : 'Could not tag your clothing items.';
+      set({ remixStatus: 'locked', remixError: message });
+      return;
+    }
+
+    const outfitsForRemix = outfitsWithoutDeleted(analyzed, deleted);
+    const extras = fromUploads
+      ? manualAsPieces(get().manualItems.filter((item) => !deleted.has(item.id)))
+      : [];
+    const previousCovers = new Map(
+      get()
+        .remixLooks.filter((look) => look.matchVersion === REMIX_MATCH_VERSION && hasGeneratedCover(look))
+        .map((look) => [look.id, resolvedLookCoverUri(look)]),
+    );
+    const generated = generateRemixLooks(
+      outfitsForRemix,
+      extras,
+      readStylePrefs(),
+    ).map((look) => ({
+      ...restoreLookImageUris(look, analyzed),
+      coverUri: previousCovers.get(look.id) || '',
+    }));
+
+    if (!generated.length) {
+      set({
+        outfits: fromUploads ? analyzed : get().outfits,
+        remixLooks: [],
+        remixStatus: 'locked',
+        remixError:
+          'These items cannot make a wearable outfit yet. Add tops, bottoms, and shoes.',
+      });
+      return;
+    }
+
+    const purged = purgeSavedForDeleted(
+      get().savedLookIds,
+      get().savedSnapshots,
+      generated,
+      deleted,
+    );
+    set({
+      outfits: fromUploads ? analyzed : get().outfits,
+      remixLooks: generated,
+      savedLookIds: purged.savedLookIds,
+      savedSnapshots: purged.savedSnapshots,
+    });
+
+    if (fromUploads) {
+      for (const outfit of analyzed) {
+        void syncOutfitUploadToCloud(outfit);
+        for (const piece of outfit.pieces ?? []) {
+          void syncWardrobeItemToCloud(pieceToWardrobeItem(piece, outfit.createdAt), 'upload');
+        }
+      }
+    }
+
+    const accepted = get().lookReviewAccepted;
+    const missing = generated.filter((look) => !hasGeneratedCover(look)).length;
+    const limit = accepted ? missing : Math.min(1, missing);
+    if (limit > 0) {
+      await generateLooksSequentially(get, set, limit);
+    }
+
+    const readyLooks = get().remixLooks.filter((look) => hasGeneratedCover(look));
+    const stillMissing = get().remixLooks.some((look) => !hasGeneratedCover(look));
+    if (!readyLooks.length) {
+      set({
+        remixStatus: 'locked',
+        remixError: get().remixError || 'Could not generate the first look.',
+      });
+      return;
+    }
+
+    set({
+      remixStatus: stillMissing && !get().lookReviewAccepted ? 'review' : stillMissing ? 'generating' : 'ready',
+    });
+
+    if (get().lookReviewAccepted && stillMissing) {
+      await generateLooksSequentially(get, set, get().remixLooks.length);
+      const done = get().remixLooks.every((look) => hasGeneratedCover(look));
+      set({
+        remixStatus: done ? 'ready' : 'review',
+        remixError: done ? null : get().remixError || 'Some looks could not be generated.',
+      });
+    }
+  })();
+
+  remixGenerationLock = run;
+  try {
+    await run;
+  } finally {
+    remixGenerationLock = null;
+  }
 }
 
 /**
  * Rebuild Looks from the current closet tags without re-running crop analysis.
  * Used after user edits (label/category/colour) so custom tags are not wiped.
  */
-function refreshRemixPreservingPieces(
+async function refreshRemixPreservingPieces(
   get: () => WardrobeState,
   set: (partial: Partial<WardrobeState>) => void,
 ) {
-  if (get().outfits.length < FIRST_UPLOAD_TARGET) return;
+  const fromUploads = get().outfits.length > 0;
+  const outfits = fromUploads
+    ? completeOutfitsForLooks(get().outfits)
+    : sourceOutfitsForLooks(get());
+  if (lookSourceCount(get()) < FIRST_UPLOAD_TARGET) return;
   const deleted = new Set(get().deletedItemIds);
-  const outfits = withAnalyses(get().outfits);
   const outfitsForRemix = outfitsWithoutDeleted(outfits, deleted);
-  const extras = manualAsPieces(
-    get().manualItems.filter((item) => !deleted.has(item.id)),
-  );
-  const remixLooks = generateRemixLooks(
+  const extras = fromUploads
+    ? manualAsPieces(get().manualItems.filter((item) => !deleted.has(item.id)))
+    : [];
+  const generated = generateRemixLooks(
     outfitsForRemix,
     extras,
     readStylePrefs(),
   ).map((look) => restoreLookImageUris(look, outfits));
+  const previousCovers = new Map(
+    get().remixLooks.map((look) => [look.id, look.coverUri || '']),
+  );
+  const remixLooks = generated.map((look) => ({
+    ...look,
+    coverUri: previousCovers.get(look.id) || '',
+  }));
   const purged = purgeSavedForDeleted(
     get().savedLookIds,
     get().savedSnapshots,
@@ -513,11 +792,12 @@ function refreshRemixPreservingPieces(
     deleted,
   );
   set({
-    remixStatus: 'ready',
     remixLooks,
     savedLookIds: purged.savedLookIds,
     savedSnapshots: purged.savedSnapshots,
+    lookReviewAccepted: false,
   });
+  await buildLooksFromState(get, set, 0);
 }
 
 function clearLegacyQuotaBombsSync() {
@@ -574,18 +854,21 @@ export const useWardrobeStore = create<WardrobeState>()(
       savedLookIds: [],
       savedSnapshots: {},
       remixStatus: 'locked',
+      remixError: null,
+      lookReviewAccepted: false,
       hasHydrated: false,
       deletedItemIds: [],
       manualItems: [],
+      ownerUserId: null,
 
       setHasHydrated: (value) => set({ hasHydrated: value }),
 
-      uploadedCount: () => get().outfits.length,
+      uploadedCount: () => lookSourceCount(get()),
 
-      remainingUploads: () => Math.max(0, FIRST_UPLOAD_TARGET - get().outfits.length),
+      remainingUploads: () => Math.max(0, FIRST_UPLOAD_TARGET - get().uploadedCount()),
 
       isWardrobeReady: () =>
-        get().outfits.length >= FIRST_UPLOAD_TARGET && get().remixStatus === 'ready',
+        get().uploadedCount() >= FIRST_UPLOAD_TARGET && get().remixStatus === 'ready',
 
       allPieces: () => withAnalyses(get().outfits).flatMap((outfit) => outfit.pieces),
 
@@ -622,6 +905,8 @@ export const useWardrobeStore = create<WardrobeState>()(
           .sort((a, b) => b.addedAt.localeCompare(a.addedAt));
       },
 
+      lookOutfits: () => sourceOutfitsForLooks(get()),
+
       closetItemsByGroup: (group) => get().closetItems().filter((item) => item.group === group),
 
       getClosetItem: (id) => {
@@ -653,7 +938,10 @@ export const useWardrobeStore = create<WardrobeState>()(
         const apparel = items.filter((i) => i.group === 'apparel');
         const bagsShoes = items.filter((i) => i.group === 'bags_shoes');
         const jewellery = items.filter((i) => i.group === 'jewellery');
-        const gapsCount = computeWardrobeGaps(items, [], 3).length;
+        const analysis = useOnboardingStore.getState().analysis;
+        const palette =
+          analysis?.best_colors?.map((c) => ({ name: c.name, hex: c.hex })) ?? [];
+        const gapsCount = computeWardrobeGaps(items, palette, 3).length;
         return {
           apparelCount: apparel.length,
           apparelPreview: apparel.slice(0, 4),
@@ -674,7 +962,14 @@ export const useWardrobeStore = create<WardrobeState>()(
         const index = get().outfits.length;
         const storedRef = await saveWardrobeImage(id, uri);
         const renderUri = resolveOutfitRenderUri(id, storedRef) || storedRef;
-        const analysis = await analyzeOutfitPhotoAsync(id, renderUri, index);
+        let analysis;
+        try {
+          const imagePath = await uploadOutfitForTagging(id, renderUri);
+          analysis = await analyzeOutfitPhotoAsync(id, renderUri, index, imagePath);
+        } catch (error) {
+          void deleteWardrobeImage(id);
+          throw error;
+        }
         const outfit: UploadedOutfit = {
           id,
           uri: renderUri,
@@ -691,6 +986,7 @@ export const useWardrobeStore = create<WardrobeState>()(
           const item = pieceToWardrobeItem(piece, outfit.createdAt);
           void syncWardrobeItemToCloud(item, 'upload');
         }
+        void syncOutfitUploadToCloud(outfit);
         return outfit;
       },
 
@@ -702,6 +998,7 @@ export const useWardrobeStore = create<WardrobeState>()(
         target?.pieces?.forEach((piece) => {
           void deleteWardrobeImage(piece.id);
         });
+        void deleteOutfitUploadRemote(id);
         const outfits = get().outfits.filter((o) => o.id !== id);
         const remixStatus =
           outfits.length < FIRST_UPLOAD_TARGET ? 'locked' : get().remixStatus;
@@ -761,7 +1058,7 @@ export const useWardrobeStore = create<WardrobeState>()(
         set({ manualItems: [item, ...get().manualItems] });
         void syncWardrobeItemToCloud(item, 'manual');
         // Rebuild looks so the new piece enters remix when wardrobe is ready.
-        if (get().outfits.length >= FIRST_UPLOAD_TARGET) {
+        if (get().uploadedCount() >= FIRST_UPLOAD_TARGET) {
           void get().rebuildRemixLooks();
         }
         return item;
@@ -837,7 +1134,7 @@ export const useWardrobeStore = create<WardrobeState>()(
         }
 
         // Refresh Looks from edited tags — do NOT reanalyze (that wiped user edits).
-        refreshRemixPreservingPieces(get, set);
+        void refreshRemixPreservingPieces(get, set);
 
         const synced = get().getClosetItem(id);
         if (synced) {
@@ -905,7 +1202,7 @@ export const useWardrobeStore = create<WardrobeState>()(
         void softDeleteWardrobeItemRemote(id);
 
         // Rebuild Looks without the deleted piece (Undo still works via restore).
-        if (get().outfits.length >= FIRST_UPLOAD_TARGET) {
+        if (get().uploadedCount() >= FIRST_UPLOAD_TARGET) {
           void get().rebuildRemixLooks();
         }
 
@@ -925,7 +1222,7 @@ export const useWardrobeStore = create<WardrobeState>()(
           deletedItemIds: get().deletedItemIds.filter((itemId) => itemId !== id),
         });
         void restoreWardrobeItemRemote(id);
-        if (get().outfits.length >= FIRST_UPLOAD_TARGET) {
+        if (get().uploadedCount() >= FIRST_UPLOAD_TARGET) {
           void get().rebuildRemixLooks();
         }
       },
@@ -986,27 +1283,73 @@ export const useWardrobeStore = create<WardrobeState>()(
       },
 
       startRemixGeneration: async () => {
-        const outfits = withAnalyses(get().outfits);
-        if (outfits.length < FIRST_UPLOAD_TARGET) return;
-        if (looksAreMatched(get().remixLooks, outfits, get().deletedItemIds)) {
-          if (get().remixStatus !== 'ready') set({ remixStatus: 'ready', outfits });
+        const outfits = get().outfits.length
+          ? completeOutfitsForLooks(get().outfits)
+          : sourceOutfitsForLooks(get());
+        if (get().uploadedCount() < FIRST_UPLOAD_TARGET) return;
+        if (
+          looksAreMatched(get().remixLooks, outfits, get().deletedItemIds) &&
+          get().remixLooks.every((look) => hasGeneratedCover(look))
+        ) {
+          if (get().remixStatus !== 'ready') {
+            set({
+              remixStatus: 'ready',
+              ...(get().outfits.length ? { outfits } : {}),
+            });
+          }
           return;
         }
+        if (get().remixStatus === 'review' && !get().lookReviewAccepted) return;
         await buildLooksFromState(get, set, 1200);
       },
 
       rebuildRemixLooks: async () => {
-        if (get().outfits.length < FIRST_UPLOAD_TARGET) return;
-        set({ remixLooks: [] });
+        if (get().uploadedCount() < FIRST_UPLOAD_TARGET) return;
+        set({ remixLooks: [], lookReviewAccepted: false, remixError: null });
+        await clearRemoteRemixLooks();
         await buildLooksFromState(get, set, 600);
+      },
+
+      acceptFirstLookAndGenerateRest: async () => {
+        set({ lookReviewAccepted: true, remixError: null });
+        await buildLooksFromState(get, set, 0);
+      },
+
+      restoreRemoteRemixLooks: async () => {
+        if (get().remixLooks.some((look) => hasGeneratedCover(look))) return;
+        const remote = await fetchRemoteRemixLooks();
+        if (!remote.length) return;
+        const outfits = get().outfits;
+        const restored: RemixLook[] = [];
+        for (const look of remote) {
+          const coverUri = look.coverUri
+            ? await saveGeneratedCover(look.id, look.coverUri)
+            : '';
+          restored.push({
+            ...restoreLookImageUris({ ...look, coverUri }, outfits),
+            coverUri,
+          });
+        }
+        const ready = restored.filter((look) => hasGeneratedCover(look));
+        if (!ready.length) return;
+        set({
+          remixLooks: restored,
+          lookReviewAccepted: restored.every((look) => hasGeneratedCover(look)),
+          remixStatus: restored.every((look) => hasGeneratedCover(look)) ? 'ready' : 'review',
+          remixError: null,
+        });
       },
 
       ensureRemixLooks: async () => {
         if (!get().hasHydrated) return;
-        if (get().outfits.length < FIRST_UPLOAD_TARGET) return;
-        const outfits = withAnalyses(get().outfits);
+        if (get().uploadedCount() < FIRST_UPLOAD_TARGET) return;
+        if (get().remixStatus === 'review' && !get().lookReviewAccepted) return;
+        const outfits = get().outfits.length
+          ? completeOutfitsForLooks(get().outfits)
+          : sourceOutfitsForLooks(get());
         if (
           looksAreMatched(get().remixLooks, outfits, get().deletedItemIds) &&
+          get().remixLooks.every((look) => hasGeneratedCover(look)) &&
           get().remixStatus === 'ready'
         ) {
           return;
@@ -1085,6 +1428,7 @@ export const useWardrobeStore = create<WardrobeState>()(
         void clearAllWardrobeImages();
         get().outfits.forEach((outfit) => {
           void deleteWardrobeImage(outfit.id);
+          void deleteOutfitUploadRemote(outfit.id);
         });
         get().manualItems.forEach((item) => {
           void deleteWardrobeImage(item.outfitId);
@@ -1096,8 +1440,11 @@ export const useWardrobeStore = create<WardrobeState>()(
           savedLookIds: [],
           savedSnapshots: {},
           remixStatus: 'locked',
+          remixError: null,
+          lookReviewAccepted: false,
           deletedItemIds: [],
           manualItems: [],
+          ownerUserId: get().ownerUserId,
         });
       },
     }),
@@ -1111,7 +1458,9 @@ export const useWardrobeStore = create<WardrobeState>()(
         savedLookIds: state.savedLookIds,
         savedSnapshots: state.savedSnapshots,
         remixStatus: state.remixStatus,
+        lookReviewAccepted: state.lookReviewAccepted,
         deletedItemIds: state.deletedItemIds,
+        ownerUserId: state.ownerUserId,
         manualItems: state.manualItems.map((item) => ({
           ...item,
           imageUri: stripHeavyUris(item.imageUri, item.outfitId),
@@ -1141,8 +1490,12 @@ export const useWardrobeStore = create<WardrobeState>()(
             ...pieceRefs,
             ...manual.map((item) => ({ id: item.id, uri: item.imageUri })),
             ...manual.map((item) => ({ id: item.outfitId, uri: item.imageUri })),
+            ...(current.remixLooks ?? []).map((look) => ({
+              id: lookCoverImageId(look.id),
+              uri: look.coverUri || wardrobeImageRef(lookCoverImageId(look.id)),
+            })),
           ]);
-          // Cap at 15 — trim any accidental extras from earlier builds.
+          // Cap at the complete-outfit target — trim extras from earlier builds.
           let outfits = withRenderUris(cleaned).slice(0, FIRST_UPLOAD_TARGET);
           const manualItems = manual.map((item) => ({
             ...item,
@@ -1169,45 +1522,24 @@ export const useWardrobeStore = create<WardrobeState>()(
 
           const live = useWardrobeStore.getState();
           outfits = live.outfits;
-          const liveManual = live.manualItems;
-          const liveDeleted = live.deletedItemIds;
+          if (useWardrobeStore.getState().uploadedCount() < FIRST_UPLOAD_TARGET) return;
 
-          if (outfits.length < FIRST_UPLOAD_TARGET) return;
-
-          const needsCrop = outfitsNeedCropRefresh(outfits);
-          const needsLooks =
-            current.remixStatus === 'generating' ||
-            needsCrop ||
-            !looksAreMatched(current.remixLooks ?? [], outfits, liveDeleted);
-
-          // Rebuild Looks when needed — only re-crop when analysis is actually stale
-          // so a page refresh cannot wipe user label/category/colour edits.
-          if (needsLooks) {
-            useWardrobeStore.setState({ remixStatus: 'generating' });
-            if (needsCrop) {
-              outfits = await reanalyzeOutfits(outfits);
-            }
-            const deleted = new Set(useWardrobeStore.getState().deletedItemIds);
-            const remixLooks = generateRemixLooks(
-              outfitsWithoutDeleted(outfits, deleted),
-              manualAsPieces(liveManual.filter((item) => !deleted.has(item.id))),
-              readStylePrefs(),
-            ).map((look) => restoreLookImageUris(look, outfits));
-            useWardrobeStore.setState({
-              outfits,
-              remixStatus: 'ready',
-              remixLooks,
-            });
-            return;
-          }
-
-          const remixLooks = (current.remixLooks ?? []).map((look) =>
+          const needsRetag = outfits.length > 0 && outfitsNeedRetag(outfits);
+          const restored = (current.remixLooks ?? []).map((look) =>
             restoreLookImageUris(look as RemixLook, outfits),
           );
-          useWardrobeStore.setState({
-            remixStatus: 'ready',
-            remixLooks,
-          });
+          useWardrobeStore.setState({ remixLooks: restored });
+
+          const needsLooks =
+            current.remixStatus === 'generating' ||
+            needsRetag ||
+            !restored.some((look) => hasGeneratedCover(look)) ||
+            (current.lookReviewAccepted &&
+              restored.some((look) => !hasGeneratedCover(look)));
+
+          if (needsLooks) {
+            await useWardrobeStore.getState().ensureRemixLooks();
+          }
         })();
       },
     },

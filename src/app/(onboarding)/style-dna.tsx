@@ -1,20 +1,29 @@
+import { useEffect } from 'react';
 import { useRouter } from 'expo-router';
 
 import { OnboardingScaffold } from '@/components/onboarding/OnboardingScaffold';
 import { StyleDnaCard } from '@/components/feature/StyleDnaCard';
-import { BODY_SHAPES, MOCK_SKIN_ANALYSIS } from '@/data/mock-style-profile';
+import { BODY_SHAPES } from '@/data/mock-style-profile';
 import { safeBack } from '@/lib/nav';
 import { useOnboardingStore } from '@/stores/onboarding';
 
 export default function StyleDnaScreen() {
   const router = useRouter();
-  const analysis = useOnboardingStore((s) => s.analysis) ?? MOCK_SKIN_ANALYSIS;
+  const analysis = useOnboardingStore((s) => s.analysis);
   const bodyShape = useOnboardingStore((s) => s.bodyShape);
   const styleArchetype = useOnboardingStore((s) => s.styleArchetype);
   const setStep = useOnboardingStore((s) => s.setStep);
 
+  useEffect(() => {
+    if (!analysis) {
+      router.replace('/(onboarding)/skin-intro');
+    }
+  }, [analysis, router]);
+
+  if (!analysis) return null;
+
   const shapeLabel =
-    BODY_SHAPES.find((s) => s.id === bodyShape)?.label ?? 'Hourglass';
+    BODY_SHAPES.find((s) => s.id === bodyShape)?.label ?? 'Not set';
 
   const metalImage =
     analysis.best_metal.name.includes('Rose')

@@ -89,7 +89,7 @@ function resetUsageIfNeeded(state: LookState) {
 }
 
 function wardrobeOutfits() {
-  return useWardrobeStore.getState().outfits.filter((o) => Boolean(o.uri || o.id));
+  return useWardrobeStore.getState().lookOutfits();
 }
 
 export const useLookStore = create<LookState>()(
@@ -186,7 +186,7 @@ export const useLookStore = create<LookState>()(
             .remixLooks.find((row) => row.id === existing.remixId);
           if (remix) {
             const refreshed = remixLookToDailyLook(remix, outfits, existing.source);
-            if (refreshed && isPinnedRemixLook(refreshed)) {
+            if (refreshed && (refreshed.heroImageUri || isPinnedRemixLook(refreshed))) {
               set({ todayLook: refreshed, error: null });
               return refreshed;
             }

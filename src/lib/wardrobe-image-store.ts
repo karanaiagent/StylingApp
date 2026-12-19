@@ -195,7 +195,7 @@ export async function saveWardrobeImage(outfitId: string, sourceUri: string): Pr
       const response = await fetch(sourceUri);
       if (!response.ok) throw new Error(`Failed to fetch image (${response.status})`);
       const blob = await response.blob();
-      const compressed = await compressBlob(blob);
+      const compressed = await compressBlob(blob, outfitId.startsWith('look-cover-') ? 1200 : 640);
       await idbSet(outfitId, compressed);
       const objectUrl = URL.createObjectURL(compressed);
       setWardrobeImageUri(outfitId, objectUrl);
@@ -381,22 +381,31 @@ export async function deleteWardrobeImage(outfitId: string) {
   }
 }
 
-/** Wipe every saved wardrobe photo (IndexedDB / files + memory). */
+const PROTECTED_IMAGE_IDS = new Set<string>([
+  USER_IMAGE_IDS.face,
+  USER_IMAGE_IDS.avatar,
+]);
+
+/** Wipe saved closet photos. Face/avatar files stay so an in-progress scan can still upload. */
 export async function clearAllWardrobeImages() {
   for (const key of Array.from(memoryUris.keys())) {
+    if (PROTECTED_IMAGE_IDS.has(key)) continue;
     clearWardrobeImageUri(key);
   }
 
   if (Platform.OS === 'web') {
     try {
       const db = await openDb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB clear failed'));
-        tx.objectStore(STORE_NAME).clear();
+      const keys = await new Promise<string[]>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).getAllKeys();
+        req.onsuccess = () => resolve((req.result as IDBValidKey[]).map(String));
+        req.onerror = () => reject(req.error ?? new Error('IndexedDB list failed'));
       });
       db.close();
+      for (const key of keys) {
+        if (!PROTECTED_IMAGE_IDS.has(key)) await idbDelete(key);
+      }
     } catch {
       // ignore
     }
@@ -408,8 +417,12 @@ export async function clearAllWardrobeImages() {
     if (!baseDir) return;
     const dir = `${baseDir}wardrobe`;
     const info = await FileSystem.getInfoAsync(dir);
-    if (info.exists) {
-      await FileSystem.deleteAsync(dir, { idempotent: true });
+    if (!info.exists) return;
+    const names = await FileSystem.readDirectoryAsync(dir);
+    for (const name of names) {
+      const id = name.replace(/\.[^.]+$/, '');
+      if (PROTECTED_IMAGE_IDS.has(id)) continue;
+      await FileSystem.deleteAsync(`${dir}/${name}`, { idempotent: true });
     }
   } catch {
     // ignore
@@ -438,13 +451,12 @@ export function resolveOutfitRenderUri(outfitId: string, storedUri?: string) {
   return undefined;
 }
 
-async function compressBlob(blob: Blob): Promise<Blob> {
+async function compressBlob(blob: Blob, maxEdge = 640): Promise<Blob> {
   if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') {
     return blob;
   }
   try {
     const bitmap = await createImageBitmap(blob);
-    const maxEdge = 640;
     const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
     const width = Math.max(1, Math.round(bitmap.width * scale));
     const height = Math.max(1, Math.round(bitmap.height * scale));

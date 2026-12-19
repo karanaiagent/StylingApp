@@ -6,6 +6,7 @@
 import { Platform } from 'react-native';
 import { router, type Href } from 'expo-router';
 
+import { loadLocalNotifications } from '@/lib/notifications-api';
 import type { NotificationPrefs } from '@/stores/notifications';
 
 export const DAILY_LOOK_NOTIF_ID = 'stylemuse-daily-look';
@@ -15,20 +16,6 @@ const CHANNEL_ID = 'stylemuse-default';
 let handlerReady = false;
 let responseSub: { remove: () => void } | null = null;
 
-async function getNotifications() {
-  if (Platform.OS === 'web') return null;
-  try {
-    const mod = await import('expo-notifications');
-    // Expo Go / SDK mismatch can load a broken module (e.g. missing ExpoApplication).
-    if (typeof mod?.setNotificationHandler !== 'function') return null;
-    if (typeof mod?.addNotificationResponseReceivedListener !== 'function') return null;
-    return mod;
-  } catch (e) {
-    if (__DEV__) console.warn('[notifications] module unavailable:', e);
-    return null;
-  }
-}
-
 function parseDailyTime(hhmm: string) {
   const [hRaw, mRaw] = hhmm.split(':').map((part) => Number(part));
   const hour = Number.isFinite(hRaw) ? Math.min(23, Math.max(0, hRaw!)) : 7;
@@ -37,7 +24,7 @@ function parseDailyTime(hhmm: string) {
 }
 
 async function ensureAndroidChannel(
-  Notifications: typeof import('expo-notifications'),
+  Notifications: NonNullable<Awaited<ReturnType<typeof loadLocalNotifications>>>,
 ) {
   if (Platform.OS !== 'android') return;
   await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
@@ -51,7 +38,7 @@ async function ensureAndroidChannel(
 /** Present banners while the app is foregrounded. */
 export async function ensureNotificationHandler() {
   try {
-    const Notifications = await getNotifications();
+    const Notifications = await loadLocalNotifications();
     if (!Notifications || handlerReady) return;
     Notifications.setNotificationHandler({
       handleNotification: async () => ({
@@ -73,7 +60,7 @@ export async function ensureNotificationHandler() {
  */
 export async function ensureNotificationResponseListener() {
   try {
-    const Notifications = await getNotifications();
+    const Notifications = await loadLocalNotifications();
     if (!Notifications || responseSub) return;
 
     responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
@@ -92,7 +79,7 @@ export async function ensureNotificationResponseListener() {
 
 /** Stop daily/weekly OS schedules (logout, delete account, prefs off). */
 export async function cancelLocalNotificationSchedules() {
-  const Notifications = await getNotifications();
+  const Notifications = await loadLocalNotifications();
   if (!Notifications) return;
 
   try {
@@ -113,7 +100,7 @@ export async function cancelLocalNotificationSchedules() {
  */
 export async function syncLocalNotificationSchedules(prefs: NotificationPrefs) {
   try {
-    const Notifications = await getNotifications();
+    const Notifications = await loadLocalNotifications();
     if (!Notifications) return;
 
     await ensureNotificationHandler();
@@ -123,7 +110,7 @@ export async function syncLocalNotificationSchedules(prefs: NotificationPrefs) {
     const permissions = await Notifications.getPermissionsAsync();
     const granted =
       permissions.granted ||
-      permissions.ios?.status === Notifications.IosAuthorizationStatus?.AUTHORIZED;
+      permissions.ios?.status === Notifications.IosAuthorizationStatus.AUTHORIZED;
     if (!granted) return;
 
     if (prefs.dailyLookEnabled) {
@@ -146,7 +133,6 @@ export async function syncLocalNotificationSchedules(prefs: NotificationPrefs) {
     }
 
     if (prefs.weeklyRecap) {
-      // Sunday 9:00 — weekday 1 = Sunday (Expo calendar convention).
       await Notifications.scheduleNotificationAsync({
         identifier: WEEKLY_RECAP_NOTIF_ID,
         content: {

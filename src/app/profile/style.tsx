@@ -8,7 +8,6 @@ import { ProfileHeader } from '@/components/profile/ProfileHeader';
 import {
   BODY_SHAPES,
   DRESS_CODES,
-  MOCK_SKIN_ANALYSIS,
   STYLE_PERSONALITIES,
 } from '@/data/mock-style-profile';
 import { useLookStore } from '@/stores/look';
@@ -35,7 +34,7 @@ export default function StylePreferencesScreen() {
   const [favorites, setFavorites] = useState(favoriteColorHexes);
 
   const palette = useMemo(
-    () => (analysis ?? MOCK_SKIN_ANALYSIS).best_colors.slice(0, 6),
+    () => (analysis?.best_colors ?? []).slice(0, 6),
     [analysis],
   );
 

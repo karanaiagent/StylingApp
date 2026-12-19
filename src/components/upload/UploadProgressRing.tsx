@@ -43,7 +43,7 @@ export function UploadProgressRing({ uploaded, size = 160 }: UploadProgressRingP
       <Text style={styles.count}>
         {uploaded} / {FIRST_UPLOAD_TARGET}
       </Text>
-      <Text style={styles.label}>OUTFITS UPLOADED</Text>
+      <Text style={styles.label}>ITEMS UPLOADED</Text>
     </View>
   );
 }

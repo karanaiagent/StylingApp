@@ -77,7 +77,7 @@ export default function AnalyzingOutfitScreen() {
 
       <Text style={styles.title}>Analyzing Your Outfit</Text>
       <Text style={styles.subtitle}>
-        Cropping tops, bottoms, and shoes from your outfit photos…
+        Matching today&apos;s outfit to the clothes in your wardrobe…
       </Text>
 
       <View style={styles.ringWrap}>

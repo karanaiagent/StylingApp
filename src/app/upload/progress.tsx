@@ -54,14 +54,14 @@ export default function UploadProgressScreen() {
         showsVerticalScrollIndicator={false}>
         <Text style={styles.title}>Great, keep going!</Text>
         <Text style={styles.body}>
-          Upload {FIRST_UPLOAD_TARGET} outfit photos to generate 25 new looks for you.
+          Upload {FIRST_UPLOAD_TARGET} individual clothing items to create 25 new looks.
         </Text>
 
         <View style={styles.ringWrap}>
           <UploadProgressRing uploaded={uploaded} />
         </View>
 
-        <Text style={styles.section}>UPLOADED OUTFITS</Text>
+        <Text style={styles.section}>UPLOADED ITEMS</Text>
         <View style={styles.thumbs}>
           {slots.map((outfit, index) => {
             if (outfit) {

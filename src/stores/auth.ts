@@ -5,7 +5,6 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 
 import { displayNameFromUser, signOut as supabaseSignOut } from '@/lib/api/auth';
 import { unregisterPushTokens } from '@/lib/api/push-tokens';
-import { syncProfileFromLocal } from '@/lib/api/user-data';
 import { cancelLocalNotificationSchedules } from '@/lib/notification-schedule';
 import { clearUserScopedData } from '@/lib/session';
 import { isSupabaseConfigured } from '@/lib/supabase';
@@ -16,6 +15,11 @@ import {
   toPersistableImageUri,
   USER_IMAGE_IDS,
 } from '@/lib/wardrobe-image-store';
+import { useWardrobeStore } from '@/stores/wardrobe';
+
+function syncProfileLater() {
+  void import('@/lib/api/user-data').then((mod) => mod.syncProfileFromLocal());
+}
 
 type PendingSignup = {
   email: string;
@@ -33,6 +37,8 @@ type AuthState = {
   userId: string | null;
   isLoggedIn: boolean;
   hasHydrated: boolean;
+  /** True after this session's Supabase profile/wardrobe hydrate finishes. */
+  cloudReady: boolean;
   /**
    * Staged signup identity. Wardrobe is NOT wiped until
    * `confirmPendingAccount` after OTP verify succeeds.
@@ -55,7 +61,7 @@ type AuthState = {
   updatePassword: (next: string) => void;
   establishSession: () => void;
   clearPendingAccount: () => void;
-  logout: () => void;
+  logout: () => Promise<void>;
   deleteAccount: () => void;
 };
 
@@ -70,6 +76,7 @@ export const useAuthStore = create<AuthState>()(
       userId: null,
       isLoggedIn: false,
       hasHydrated: false,
+      cloudReady: !isSupabaseConfigured(),
       pendingSignup: null,
       pendingOAuth: null,
 
@@ -107,6 +114,8 @@ export const useAuthStore = create<AuthState>()(
 
         // Confirmed new account — clear previous local user data only now.
         clearUserScopedData();
+        if (user?.id) useWardrobeStore.setState({ ownerUserId: user.id });
+        set({ avatarUri: null });
 
         if (signup) {
           set({
@@ -146,6 +155,7 @@ export const useAuthStore = create<AuthState>()(
             password: '',
             pendingSignup: null,
             pendingOAuth: null,
+            cloudReady: true,
           });
           return;
         }
@@ -177,7 +187,7 @@ export const useAuthStore = create<AuthState>()(
             : {}),
           ...(patch.avatarUri !== undefined ? { avatarUri: nextAvatar ?? null } : {}),
         });
-        void syncProfileFromLocal();
+        syncProfileLater();
       },
 
       avatarDisplayUri: () =>
@@ -201,8 +211,15 @@ export const useAuthStore = create<AuthState>()(
         set({ pendingSignup: null, pendingOAuth: null, password: '' });
       },
 
-      logout: () => {
+      logout: async () => {
         const userId = get().userId;
+        try {
+          const { flushUserDataToCloud } = await import('@/lib/api/user-data');
+          await flushUserDataToCloud();
+        } catch {
+          // Cloud flush is best-effort; local logout must still complete.
+        }
+        clearUserScopedData();
         set({
           isLoggedIn: false,
           userId: null,
@@ -210,14 +227,13 @@ export const useAuthStore = create<AuthState>()(
           password: '',
           pendingSignup: null,
           pendingOAuth: null,
+          cloudReady: true,
         });
-        void (async () => {
-          await unregisterPushTokens(userId);
-          await cancelLocalNotificationSchedules();
-          if (isSupabaseConfigured()) {
-            await supabaseSignOut();
-          }
-        })();
+        await unregisterPushTokens(userId);
+        await cancelLocalNotificationSchedules();
+        if (isSupabaseConfigured()) {
+          await supabaseSignOut();
+        }
       },
 
       deleteAccount: () => {

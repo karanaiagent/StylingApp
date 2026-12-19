@@ -22,7 +22,7 @@ export default function DailyUploadScreen() {
   const params = useLocalSearchParams<{ uri?: string }>();
   const paramUri = typeof params.uri === 'string' ? params.uri : null;
   const wardrobeReady = useWardrobeStore((s) => s.isWardrobeReady());
-  const uploadedCount = useWardrobeStore((s) => s.outfits.length);
+  const uploadedCount = useWardrobeStore((s) => s.uploadedCount());
   const existingToday = useJournalStore((s) => s.getLogByDate(localDateKey()));
   const [pickedUri, setPickedUri] = useState<string | null>(null);
   const [cleared, setCleared] = useState(false);

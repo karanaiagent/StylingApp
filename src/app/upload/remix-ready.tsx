@@ -4,7 +4,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
 import { Button } from '@/components/ui/Button';
-import { REMIX_LOOK_COUNT } from '@/lib/constants';
 import { colors, fonts, spacing, typography } from '@/theme/tokens';
 
 export default function RemixReadyScreen() {
@@ -26,11 +25,11 @@ export default function RemixReadyScreen() {
         <View style={styles.gift}>
           <Ionicons name="gift" size={40} color={colors.gold} />
         </View>
-        <Text style={styles.eyebrow}>REMIX COMPLETE</Text>
-        <Text style={styles.title}>{REMIX_LOOK_COUNT} New Looks Ready</Text>
+        <Text style={styles.eyebrow}>LOOKS READY</Text>
+        <Text style={styles.title}>Your First Look Is Ready</Text>
         <Text style={styles.body}>
-          We&apos;ve created {REMIX_LOOK_COUNT} fresh new outfit combinations using your verified
-          style DNA and closet items.
+          Review the first generated outfit. If the clothes look right, generate the remaining looks.
+          Each look is one complete outfit in its own image.
         </Text>
       </View>
 

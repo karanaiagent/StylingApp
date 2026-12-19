@@ -44,14 +44,15 @@ export default function SettingsScreen() {
       title: 'Clear uploaded outfits?',
       message:
         outfitCount > 0
-          ? `Remove all ${outfitCount} uploaded outfit photos and remix looks? You can upload again anytime.`
-          : 'This removes your first-build outfit photos and remix looks. You can upload again anytime.',
+          ? `Remove all ${outfitCount} uploaded clothing items and looks? You can upload again anytime.`
+          : 'This removes your uploaded clothing items and looks. You can upload again anytime.',
       confirmLabel: 'Clear',
       destructive: true,
     }).then((ok) => {
       if (!ok) return;
       resetWardrobeBuild();
-      showAlert('Wardrobe cleared', 'Your uploaded outfit photos were removed.');
+      void import('@/lib/api/user-data').then((mod) => mod.clearRemoteWardrobeUploads());
+      showAlert('Wardrobe cleared', 'Your uploaded clothing items were removed.');
       router.replace('/(tabs)/home');
     });
   };

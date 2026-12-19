@@ -18,7 +18,19 @@ import {
   USER_IMAGE_IDS,
   wardrobeImageRef,
 } from '@/lib/wardrobe-image-store';
+import { useOnboardingStore } from '@/stores/onboarding';
 import { useWardrobeStore } from '@/stores/wardrobe';
+
+function journalWeather(): OutfitLog['weather'] {
+  const location = useOnboardingStore.getState().location;
+  return {
+    tempC: location?.tempNow ?? location?.maxToday ?? null,
+    condition:
+      location?.condition ||
+      location?.climateLabel ||
+      (location?.city ? 'Weather unavailable' : 'Add location'),
+  };
+}
 
 export type OutfitLog = {
   id: string;
@@ -28,7 +40,7 @@ export type OutfitLog = {
   woreDescription: string;
   suggestedLookId: string | null;
   matched: boolean;
-  weather: { tempC: number; condition: string };
+  weather: { tempC: number | null; condition: string };
   createdAt: string;
 };
 
@@ -169,7 +181,7 @@ export const useJournalStore = create<JournalState>()(
           woreDescription: buildWoreDescription(detectedItems),
           suggestedLookId: null,
           matched,
-          weather: { tempC: 22, condition: 'Partly cloudy' },
+          weather: journalWeather(),
           createdAt: new Date().toISOString(),
         };
 

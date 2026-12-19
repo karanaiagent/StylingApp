@@ -12,6 +12,8 @@ export type WardrobeItem = {
   categoryPath: string;
   color: ColorFamily;
   colors: ColorFamily[];
+  colorName?: string;
+  pattern?: string;
   style: string;
   material: string;
   occasion: string;
@@ -132,6 +134,8 @@ export function pieceToWardrobeItem(
     categoryPath: CATEGORY_PATH[piece.category],
     color: piece.color,
     colors: [piece.color],
+    colorName: piece.colorName,
+    pattern: piece.pattern,
     style: piece.style,
     material: MATERIAL_BY_CATEGORY[piece.category],
     occasion: primary === 'Work' ? 'Work / Formal' : primary,

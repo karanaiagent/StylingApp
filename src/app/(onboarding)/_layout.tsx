@@ -17,6 +17,7 @@ export default function OnboardingLayout() {
         <Stack.Screen name="review" />
         <Stack.Screen name="analyzing" options={{ gestureEnabled: false }} />
         <Stack.Screen name="result" />
+        <Stack.Screen name="confirm-tone" />
         <Stack.Screen name="palette" />
         <Stack.Screen name="metal" />
         <Stack.Screen name="body-shape" />

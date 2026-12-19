@@ -17,33 +17,37 @@ import Animated, {
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { OnboardingScaffold } from '@/components/onboarding/OnboardingScaffold';
+import { RetakeSheet } from '@/components/onboarding/RetakeSheet';
 import { ProgressBar } from '@/components/onboarding/ProgressBar';
 import { StepChecklist } from '@/components/onboarding/StepChecklist';
 import { Button } from '@/components/ui/Button';
-import { analyzeSkinPreferRemote } from '@/lib/api/analyze-skin-remote';
+import { analyzeSkin } from '@/lib/api/analyze-skin-remote';
 import { useOnboardingStore } from '@/stores/onboarding';
 import { colors, fonts, radii, spacing, typography } from '@/theme/tokens';
 
 const STEPS = [
-  'Analyzing skin tone',
-  'Detecting undertone',
-  'Preparing your palette',
-  'Almost there...',
+  'Checking your photo',
+  'Finding your skin tone',
+  'Building your palette',
 ];
 
 export default function AnalyzingScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ uri?: string; scan?: string }>();
+  const params = useLocalSearchParams<{ uri?: string }>();
   const faceUri = useOnboardingStore((s) => s.faceDisplayUri());
+  const faceCaptureUri = useOnboardingStore((s) => s.faceCaptureUri);
   const setAnalysis = useOnboardingStore((s) => s.setAnalysis);
   const setStep = useOnboardingStore((s) => s.setStep);
-  const uri = params.uri || faceUri;
-  const scanToken = typeof params.scan === 'string' ? params.scan : '0';
+  // Prefer the original camera/gallery JPEG. Route params can mangle file:// URIs.
+  const uri = faceCaptureUri || faceUri || params.uri || null;
 
   const [activeIndex, setActiveIndex] = useState(0);
   const [progress, setProgress] = useState(0.08);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [retakeReason, setRetakeReason] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
   const rotation = useSharedValue(0);
 
   useEffect(() => {
@@ -62,61 +66,105 @@ export default function AnalyzingScreen() {
 
   useEffect(() => {
     let cancelled = false;
-    let stepTimer: ReturnType<typeof setInterval> | undefined;
     let progressTimer: ReturnType<typeof setInterval> | undefined;
 
     const run = async () => {
+      const onboarding = useOnboardingStore.getState();
+      // A completed scan is reused unless the user explicitly chose Retake.
+      if (onboarding.analysis?.skin_tone && onboarding.scanMode !== 'retake') {
+        setStep('result');
+        router.replace('/(onboarding)/result');
+        return;
+      }
+
       setError(null);
+      setBusy(false);
+      setRetakeReason(null);
       setDone(false);
       setActiveIndex(0);
       setProgress(0.08);
-
-      stepTimer = setInterval(() => {
-        setActiveIndex((i) => Math.min(i + 1, STEPS.length - 2));
-      }, 2500);
+      // Clear any previous result — never show stale/fake analysis while scanning.
+      setAnalysis(null);
 
       progressTimer = setInterval(() => {
-        setProgress((p) => Math.min(p + 0.04, 0.9));
+        setProgress((p) => Math.min(p + 0.03, 0.9));
       }, 400);
 
       try {
-        setAnalysis(null);
-        // Edge `analyze-skin` when signed in + deployed; otherwise local fallback
-        const [analysis] = await Promise.all([
-          analyzeSkinPreferRemote(uri, scanToken),
-          new Promise((r) => setTimeout(r, 7800)),
-        ]);
+        const result = await analyzeSkin(uri, {
+          onStage: (stage) => {
+            if (cancelled) return;
+            if (stage === 'upload') setActiveIndex(0);
+            if (stage === 'analyze') setActiveIndex(1);
+          },
+        });
         if (cancelled) return;
 
-        clearInterval(stepTimer);
         clearInterval(progressTimer);
-        setActiveIndex(STEPS.length);
+
+        if (!result.ok) {
+          if ('retake' in result && result.retake) {
+            setRetakeReason(result.reason);
+            return;
+          }
+          const message = 'error' in result ? result.error : '';
+          if (message === 'busy') {
+            setBusy(true);
+            return;
+          }
+          if (__DEV__ && message) {
+            console.warn('[analyze-skin]', message);
+          }
+          setError(
+            message && message !== 'Edge Function returned a non-2xx status code'
+              ? message
+              : "We couldn't analyse your photo",
+          );
+          return;
+        }
+
+        // Only store server analysis — never invent a local result.
+        setActiveIndex(2);
         setProgress(1);
-        setAnalysis(analysis);
+        setAnalysis(result.analysis);
         setDone(true);
-        await new Promise((r) => setTimeout(r, 400));
+        await new Promise((r) => setTimeout(r, 350));
         if (cancelled) return;
         setStep('result');
         router.replace('/(onboarding)/result');
-      } catch {
+      } catch (e) {
         if (cancelled) return;
-        clearInterval(stepTimer);
         clearInterval(progressTimer);
-        setError('Something went wrong');
+        const message = e instanceof Error ? e.message : '';
+        if (__DEV__ && message) console.warn('[analyze-skin]', message);
+        setError(message || "We couldn't analyse your photo");
       }
     };
 
-    run();
+    void run();
     return () => {
       cancelled = true;
-      if (stepTimer) clearInterval(stepTimer);
       if (progressTimer) clearInterval(progressTimer);
     };
-  }, [router, setAnalysis, setStep, uri, scanToken]);
+  }, [router, setAnalysis, setStep, uri, retryKey]);
 
   const ringStyle = useAnimatedStyle(() => ({
     transform: [{ rotate: `${rotation.value}deg` }],
   }));
+
+  if (busy) {
+    return (
+      <OnboardingScaffold
+        title="Please wait"
+        hideBack
+        primaryLabel="Try Again"
+        onPrimary={() => setRetryKey((k) => k + 1)}>
+        <Text style={styles.error}>
+          Lots of people are scanning. Try again in a minute.
+        </Text>
+      </OnboardingScaffold>
+    );
+  }
 
   if (error) {
     return (
@@ -124,7 +172,7 @@ export default function AnalyzingScreen() {
         title="Analyzing"
         hideBack
         primaryLabel="Try Again"
-        onPrimary={() => router.replace({ pathname: '/(onboarding)/analyzing', params: { uri: uri || '' } })}
+        onPrimary={() => setRetryKey((k) => k + 1)}
         secondary={
           <Button
             label="Retake Photo"
@@ -157,9 +205,14 @@ export default function AnalyzingScreen() {
           <Text style={styles.cardCaption}>This only takes a moment</Text>
           <StepChecklist steps={STEPS} activeIndex={Math.min(activeIndex, STEPS.length - 1)} />
           <ProgressBar progress={done ? 1 : progress} />
-          <Text style={styles.approx}>Approx. 10 seconds</Text>
         </View>
       </View>
+
+      <RetakeSheet
+        visible={Boolean(retakeReason)}
+        reason={retakeReason || ''}
+        onRetake={() => router.replace('/(onboarding)/capture')}
+      />
     </OnboardingScaffold>
   );
 }
@@ -218,10 +271,6 @@ const styles = StyleSheet.create({
   },
   cardCaption: {
     ...typography.caption,
-  },
-  approx: {
-    ...typography.caption,
-    textAlign: 'center',
   },
   error: {
     ...typography.body,

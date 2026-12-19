@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors, fonts, radii, spacing, typography } from '@/theme/tokens';
 
 type WeatherCardProps = {
-  tempC: number;
+  tempC: number | null;
   city: string;
   advice: string;
 };
@@ -14,7 +14,7 @@ export function WeatherCard({ tempC, city, advice }: WeatherCardProps) {
     <View style={styles.card}>
       <View style={styles.top}>
         <Ionicons name="sunny-outline" size={22} color={colors.gold} />
-        <Text style={styles.temp}>{tempC}°C</Text>
+        <Text style={styles.temp}>{tempC == null ? '—' : `${tempC}°C`}</Text>
         <Text style={styles.city}>{city}</Text>
       </View>
       <View style={styles.divider} />

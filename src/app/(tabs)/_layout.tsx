@@ -2,6 +2,7 @@ import { Redirect, Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { View } from 'react-native';
 
+import { RequireOnboarding } from '@/components/auth/RequireOnboarding';
 import { useAuthStore } from '@/stores/auth';
 import { colors, fonts } from '@/theme/tokens';
 
@@ -42,7 +43,8 @@ export default function TabsLayout() {
   }
 
   return (
-    <Tabs
+    <RequireOnboarding>
+      <Tabs
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: colors.textPrimary,
@@ -141,6 +143,7 @@ export default function TabsLayout() {
           ),
         }}
       />
-    </Tabs>
+      </Tabs>
+    </RequireOnboarding>
   );
 }

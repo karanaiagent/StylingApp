@@ -12,7 +12,9 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
+import { showAlert } from '@/lib/alert';
 import { FIRST_UPLOAD_TARGET } from '@/lib/constants';
+import { ItemTagError } from '@/lib/outfit-analysis';
 import { useWardrobeStore } from '@/stores/wardrobe';
 import { colors, fonts, radii, spacing, typography } from '@/theme/tokens';
 
@@ -57,20 +59,32 @@ export default function AddingToCollectionScreen() {
 
     let cancelled = false;
     const run = async () => {
-      await new Promise((r) => setTimeout(r, 1200));
+      await new Promise((r) => setTimeout(r, 400));
       if (cancelled) return;
 
-      if (useWardrobeStore.getState().outfits.length < FIRST_UPLOAD_TARGET) {
-        await addOutfit(uri);
-      }
+      try {
+        if (useWardrobeStore.getState().outfits.length < FIRST_UPLOAD_TARGET) {
+          await addOutfit(uri);
+        }
 
-      // Process remaining queued gallery images quickly (never past 15).
-      const rest = queue.filter((item) => item !== uri);
-      for (const nextUri of rest) {
+        // Process remaining queued gallery images (never past the item target).
+        const rest = queue.filter((item) => item !== uri);
+        for (const nextUri of rest) {
+          if (cancelled) return;
+          if (useWardrobeStore.getState().outfits.length >= FIRST_UPLOAD_TARGET) break;
+          await addOutfit(nextUri);
+        }
+      } catch (error) {
         if (cancelled) return;
-        if (useWardrobeStore.getState().outfits.length >= FIRST_UPLOAD_TARGET) break;
-        await addOutfit(nextUri);
-        await new Promise((r) => setTimeout(r, 250));
+        const message =
+          error instanceof ItemTagError
+            ? error.message
+            : error instanceof Error
+              ? error.message
+              : 'Could not add this clothing item.';
+        showAlert('Check this photo', message);
+        router.replace('/upload/progress');
+        return;
       }
 
       const finalCount = useWardrobeStore.getState().outfits.length;

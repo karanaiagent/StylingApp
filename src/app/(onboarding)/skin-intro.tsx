@@ -1,35 +1,45 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 
 import { OnboardingScaffold } from '@/components/onboarding/OnboardingScaffold';
-import { confirmAction } from '@/lib/alert';
+import { confirmAction, showAlert } from '@/lib/alert';
 import { ensurePermission, getPermissionStatus } from '@/lib/permissions';
+import { useAuthStore } from '@/stores/auth';
 import { useOnboardingStore } from '@/stores/onboarding';
 import { colors, fonts, radii, spacing, typography } from '@/theme/tokens';
 
 const TIPS = [
-  'Use natural light — no harsh shadows',
+  'Face a window in daylight — no yellow bulbs',
   'No filters or heavy makeup',
-  'Keep your face clearly visible',
+  'Keep your face clearly visible in the oval',
 ];
 
 export default function SkinIntroScreen() {
   const router = useRouter();
   const setStep = useOnboardingStore((s) => s.setStep);
   const setFaceUri = useOnboardingStore((s) => s.setFaceUri);
-  const reset = useOnboardingStore((s) => s.reset);
+  const logout = useAuthStore((s) => s.logout);
   const scanMode = useOnboardingStore((s) => s.scanMode);
   const cancelRetake = useOnboardingStore((s) => s.cancelRetake);
-  const styleArchetype = useOnboardingStore((s) => s.styleArchetype);
-  const bodyShape = useOnboardingStore((s) => s.bodyShape);
-  const dressCodes = useOnboardingStore((s) => s.dressCodes);
-  const styleVibes = useOnboardingStore((s) => s.styleVibes);
-  const retaking =
-    scanMode === 'retake' ||
-    Boolean(styleArchetype || (bodyShape && dressCodes.length && styleVibes.length));
+  const hasCompletedStyleDna = useOnboardingStore((s) => s.hasCompletedStyleDna());
+  const retaking = scanMode === 'retake' || hasCompletedStyleDna;
+  const analysis = useOnboardingStore((s) => s.analysis);
+
+  useEffect(() => {
+    if (scanMode === 'retake') return;
+    if (!analysis?.skin_tone) return;
+    if (hasCompletedStyleDna) {
+      setStep('done');
+      router.replace('/(tabs)/home');
+      return;
+    }
+    setStep('result');
+    router.replace('/(onboarding)/result');
+  }, [analysis?.skin_tone, hasCompletedStyleDna, router, scanMode, setStep]);
 
   const leaveSetup = useCallback(() => {
     // Retake from Profile — never wipe body / dress / personality.
@@ -41,16 +51,17 @@ export default function SkinIntroScreen() {
 
     void confirmAction({
       title: 'Leave setup?',
-      message: 'Your progress will be cleared if you leave.',
+      message: 'You can sign back in later to continue setup.',
       confirmLabel: 'Leave',
       cancelLabel: 'Stay',
       destructive: true,
     }).then((ok) => {
       if (!ok) return;
-      reset();
-      router.replace('/(auth)/splash');
+      void logout().finally(() => {
+        router.replace('/(auth)/splash');
+      });
     });
-  }, [cancelRetake, reset, retaking, router]);
+  }, [cancelRetake, logout, retaking, router]);
 
   const takePhoto = async () => {
     setStep('capture');
@@ -69,12 +80,25 @@ export default function SkinIntroScreen() {
       allowsEditing: false,
     });
     if (result.canceled || !result.assets[0]) return;
-    const persisted = (await setFaceUri(result.assets[0].uri)) || result.assets[0].uri;
-    setStep('review');
-    router.push({
-      pathname: '/(onboarding)/review',
-      params: { uri: persisted },
-    });
+    try {
+      // Always upload JPEG @ 1080px — same pipeline as capture.tsx (measureFace needs JPEG).
+      const normalized = await ImageManipulator.manipulateAsync(
+        result.assets[0].uri,
+        [{ resize: { width: 1080 } }],
+        {
+          compress: 0.9,
+          format: ImageManipulator.SaveFormat.JPEG,
+        },
+      );
+      const persisted = (await setFaceUri(normalized.uri)) || normalized.uri;
+      setStep('review');
+      router.push({
+        pathname: '/(onboarding)/review',
+        params: { uri: persisted },
+      });
+    } catch {
+      showAlert('Photo', 'Could not prepare that image. Please try another photo.');
+    }
   };
 
   return (

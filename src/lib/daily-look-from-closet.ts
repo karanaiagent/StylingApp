@@ -16,7 +16,21 @@ import {
 } from '@/lib/style-prefs';
 import { COLOR_HEX } from '@/lib/wardrobe-items';
 import { resolveOutfitRenderUri } from '@/lib/wardrobe-image-store';
+import { celsiusToFahrenheit } from '@/lib/weather';
+import { useOnboardingStore } from '@/stores/onboarding';
 import type { UploadedOutfit } from '@/stores/wardrobe';
+
+function weatherForLook(): DailyLook['weather'] {
+  const location = useOnboardingStore.getState().location;
+  const tempC = location?.tempNow ?? location?.maxToday;
+  if (tempC == null) {
+    return { tempF: null, condition: location?.city ? 'Weather unavailable' : 'Add location' };
+  }
+  return {
+    tempF: celsiusToFahrenheit(tempC),
+    condition: location?.condition || location?.climateLabel || 'Current conditions',
+  };
+}
 
 function coverForOccasion(occasion: string | null | undefined): CoverKey {
   switch (occasion) {
@@ -102,11 +116,11 @@ export function outfitToDailyLook(
     colorAccent: accentsFromOutfit(outfit).length
       ? accentsFromOutfit(outfit)
       : ['#C4A574', '#F3EEE7'],
-    stylingTip: 'This is one outfit from your wardrobe — wear it as photographed, or remix pieces in Looks.',
+    stylingTip: 'This is one complete outfit from your wardrobe, shown as you photographed it.',
     advice: 'Chosen from photos you uploaded. No stock models.',
     reason: 'Your wardrobe',
     coverKey: coverForOccasion(occasion),
-    weather: { tempF: 72, condition: 'Partly cloudy' },
+    weather: weatherForLook(),
     source,
     status: 'suggested',
     date: localDateKey(),
@@ -126,12 +140,7 @@ export function isDemoDailyLook(look: DailyLook | null | undefined) {
 }
 
 export function isPinnedRemixLook(look: DailyLook | null | undefined) {
-  return Boolean(
-    look &&
-      (look.displayMode === 'remix' || look.remixId) &&
-      look.liveItems &&
-      look.liveItems.length > 0,
-  );
+  return Boolean(look?.remixId && (look.heroImageUri || look.liveItems?.length));
 }
 
 function indexedOutfits(outfits: UploadedOutfit[]) {
@@ -348,43 +357,23 @@ export function pickOccasionFromOutfits(
 }
 
 /**
- * Wear Today from a remix — keep the EXACT same pieces the user saw on the
- * remix detail screen (collage), not a different single wardrobe photo.
+ * Wear Today from Looks — keep the same complete outfit photo the user selected.
  */
 export function remixLookToDailyLook(
   remix: RemixLook,
   outfits: UploadedOutfit[],
   source: LookSource = 'daily',
 ): DailyLook | null {
-  if (!remix.pieces?.length) return null;
+  const heroImageUri = remix.coverUri;
+  if (!heroImageUri) return null;
 
-  const liveItems: WardrobeItem[] = [];
-  for (const piece of remix.pieces) {
-    const outfit = outfits.find((row) => row.id === piece.outfitId);
-    const uri =
-      resolveOutfitRenderUri(piece.id, piece.imageUri) ||
-      resolveOutfitRenderUri(piece.outfitId, outfit?.uri || piece.imageUri) ||
-      piece.imageUri ||
-      outfit?.uri;
-    if (!uri) continue;
-    liveItems.push({
-      id: piece.id,
-      name: piece.label.replace(/\s*#\d+\s*$/i, ''),
-      category: piece.category as WardrobeCategory,
-      colors: [COLOR_HEX[(piece.color as ColorFamily) ?? 'taupe'] ?? '#8A7E74'],
-      image: { uri },
-    });
-  }
-
-  if (liveItems.length < 1) return null;
-
-  const accents = Array.from(
-    new Set(
-      remix.pieces.map(
-        (p) => COLOR_HEX[(p.color as ColorFamily) ?? 'taupe'] ?? '#C4A574',
-      ),
-    ),
-  ).slice(0, 4);
+  const liveItems: WardrobeItem[] = (remix.pieces ?? []).map((piece) => ({
+    id: piece.id,
+    name: piece.label.replace(/\s*#\d+\s*$/i, ''),
+    category: piece.category as WardrobeCategory,
+    colors: [COLOR_HEX[(piece.color as ColorFamily) ?? 'taupe'] ?? '#8A7E74'],
+    image: { uri: piece.imageUri },
+  }));
 
   return {
     id: `today-remix-${remix.id}`,
@@ -399,15 +388,15 @@ export function remixLookToDailyLook(
         .map((i) => i.id),
     },
     liveItems,
-    heroImageUri: undefined,
+    heroImageUri,
     remixId: remix.id,
-    displayMode: 'remix',
-    colorAccent: accents.length ? accents : ['#C4A574', '#F3EEE7'],
-    stylingTip: remix.description || 'This is the remix look you chose to wear today.',
-    advice: 'Pinned from Looks — same pieces you selected.',
-    reason: 'Wear Today from remix',
+    displayMode: 'outfit',
+    colorAccent: ['#C4A574', '#F3EEE7'],
+    stylingTip: remix.description || 'This is the look you chose to wear today.',
+    advice: 'Pinned from Looks — same look image you selected.',
+    reason: 'Wear Today from Looks',
     coverKey: coverForOccasion(remix.occasion),
-    weather: { tempF: 72, condition: 'Partly cloudy' },
+    weather: weatherForLook(),
     source,
     status: 'suggested',
     date: localDateKey(),

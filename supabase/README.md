@@ -162,14 +162,15 @@ Looks/remix, journal/outfit_logs, wishlist, weekly reports, push token rows.
 | Function | Status | Role |
 |---|---|---|
 | `analyze-skin` | **Implemented** | Face → Style DNA JSON; upserts `style_profile` |
-| `tag-outfit` | Stub (501) | Outfit tagging (still on-device) |
-| `generate-remix` | Stub (501) | Remix looks (still on-device) |
+| `confirm-tone` | **Implemented** | Undertone quiz; low-confidence tiebreaker (no Gemini) |
+| `tag-outfit` | **Implemented** | One clothing photo → category, colour, pattern, style |
+| `generate-remix` | **Implemented** | One look → one model-worn outfit image, saved to that user |
 | `daily-look` | Stub (501) | Today’s look (still on-device) |
 | `wardrobe-gaps` | Stub (501) | Smart Buy gaps (still on-device) |
 
-Shared code: `functions/_shared/` (`cors`, `auth`, `ai`, `skin-fallback`).
+Shared code: `functions/_shared/` (`cors`, `auth`, `ai`).
 
-App wiring: onboarding **Analyzing** screen calls `analyzeSkinPreferRemote` → Edge when signed in, else local fallback.
+App wiring: onboarding **Analyzing** screen calls `analyzeSkin` → Edge Function only (no local/mock fallback).
 
 ### Deploy (you do this once)
 
@@ -185,22 +186,25 @@ npx supabase link --project-ref YOUR_PROJECT_REF
 
 ```bash
 npx supabase functions deploy analyze-skin --use-api
+npx supabase functions deploy confirm-tone --use-api
 npx supabase functions deploy tag-outfit --use-api
 npx supabase functions deploy generate-remix --use-api
 npx supabase functions deploy daily-look --use-api
 npx supabase functions deploy wardrobe-gaps --use-api
 ```
 
-4. Optional — real vision AI (Dashboard → **Edge Functions → Secrets**):
+4. Gemini vision (Dashboard → **Edge Functions → Secrets**):
 
 ```bash
-npx supabase secrets set OPENAI_API_KEY=sk-...
+npx supabase secrets set GEMINI_API_KEY=your-key
+npx supabase secrets set GEMINI_VISION_MODEL=gemini-3.5-flash-lite
+npx supabase secrets set GEMINI_IMAGE_MODEL=gemini-nano-banana-3
 ```
 
-Without a key, `analyze-skin` still returns a **server mock** (good for testing the pipeline).
+Without `GEMINI_API_KEY`, `analyze-skin` returns **503** (`Scan is unavailable right now`) — never a mock.
 
 5. Reload the app → sign in → retake / run skin analysis.  
-   Metro may log `[analyze-skin] edge ok via openai` (or `mock`).  
+   Function logs should show `[gemini] model=gemini-3.5-flash-lite durationMs=… tokens…`.  
    Storage → `faces` should show an upload; `style_profile` should update.
 
 ---

@@ -33,7 +33,7 @@ export default function OutfitCameraScreen() {
       <View style={[styles.screen, styles.centered, { paddingTop: insets.top + spacing.xxl }]}>
         <Text style={styles.permissionTitle}>Camera access needed</Text>
         <Text style={styles.permissionBody}>
-          StyleMuse needs your camera to capture full-outfit photos for your wardrobe.
+          StyleMuse needs your camera to capture clothing photos for your wardrobe.
         </Text>
         <Button label="Allow Camera" onPress={requestPermission} />
         <Button label="Not now" variant="text" onPress={() => router.replace(closeTo as any)} />
@@ -99,7 +99,9 @@ export default function OutfitCameraScreen() {
         <View style={styles.pill}>
           <Text style={styles.pillText}>
             {cameraReady
-              ? 'Position your full outfit inside the frame'
+              ? flow === 'daily'
+                ? 'Position your full outfit inside the frame'
+                : 'Fit one clothing item inside the frame'
               : 'Starting camera…'}
           </Text>
         </View>

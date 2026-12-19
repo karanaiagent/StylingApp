@@ -7,11 +7,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { ThirtyDayProgress } from '@/components/home/ThirtyDayProgress';
 import { WardrobeBuildCard } from '@/components/home/WardrobeBuildCard';
 import { WeatherCard } from '@/components/home/WeatherCard';
-import { FlatLay } from '@/components/look/FlatLay';
 import { TodayOutfitHero } from '@/components/look/TodayOutfitHero';
 import { FIRST_UPLOAD_TARGET } from '@/lib/constants';
-import { isPinnedRemixLook } from '@/lib/daily-look-from-closet';
 import { resolveTodayHeroUri } from '@/lib/today-look-uri';
+import { fetchWeatherForCoords } from '@/lib/weather';
 import { useAuthStore } from '@/stores/auth';
 import { useJournalStore } from '@/stores/journal';
 import { useLookStore } from '@/stores/look';
@@ -31,8 +30,16 @@ export default function HomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const fullName = useAuthStore((s) => s.fullName);
-  const city = useOnboardingStore((s) => s.location?.city) ?? 'London, UK';
+  const location = useOnboardingStore((s) => s.location);
+  const setLocation = useOnboardingStore((s) => s.setLocation);
+  const city = location?.city ?? 'Add location';
   const outfits = useWardrobeStore((s) => s.outfits);
+  const manualItems = useWardrobeStore((s) => s.manualItems);
+  const closetRevision = `${outfits.length}:${manualItems.length}`;
+  const lookOutfits = useMemo(() => {
+    void closetRevision;
+    return useWardrobeStore.getState().lookOutfits();
+  }, [closetRevision]);
   const remixStatus = useWardrobeStore((s) => s.remixStatus);
   const hasHydrated = useWardrobeStore((s) => s.hasHydrated);
   const ensureRemixLooks = useWardrobeStore((s) => s.ensureRemixLooks);
@@ -40,25 +47,44 @@ export default function HomeScreen() {
   const ensureTodayLook = useLookStore((s) => s.ensureTodayLook);
   const lookHydrated = useLookStore((s) => s.hasHydrated);
   const isGenerating = useLookStore((s) => s.isGenerating);
-  const journalDays = useJournalStore((s) => s.logs.length);
+  const journalDays = useJournalStore(
+    (s) => new Set(s.logs.map((log) => log.date)).size,
+  );
   const unreadNotifs = useNotificationsStore((s) => s.items.filter((n) => !n.read).length);
   const ensureNotifSeed = useNotificationsStore((s) => s.ensureSeed);
-  const uploaded = outfits.length;
+  const uploadedCount = useWardrobeStore((s) => s.uploadedCount);
+  const uploaded = uploadedCount();
   const hasOutfits = uploaded >= 1;
   const wardrobeReady = uploaded >= FIRST_UPLOAD_TARGET;
   const firstName = useMemo(() => fullName.split(' ')[0] || 'there', [fullName]);
 
   useEffect(() => {
+    const current = useOnboardingStore.getState().location;
+    if (current?.lat == null || current?.lng == null) return;
+    let cancelled = false;
+    void fetchWeatherForCoords(current.lat, current.lng).then((weather) => {
+      if (cancelled || !weather) return;
+      const latest = useOnboardingStore.getState().location;
+      if (!latest || latest.lat !== current.lat || latest.lng !== current.lng) return;
+      setLocation({
+        ...latest,
+        ...weather,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [location?.lat, location?.lng, setLocation]);
+
+  useEffect(() => {
     ensureNotifSeed();
   }, [ensureNotifSeed]);
 
-  const pinnedRemix = isPinnedRemixLook(todayLook);
   // Same resolver as View Full Look — never diverge for single-outfit mode.
   const heroUri = useMemo(
-    () => (pinnedRemix ? undefined : resolveTodayHeroUri(todayLook, outfits)),
-    [pinnedRemix, todayLook, outfits],
+    () => resolveTodayHeroUri(todayLook, lookOutfits),
+    [todayLook, lookOutfits],
   );
-  const remixItems = pinnedRemix ? todayLook?.liveItems ?? [] : [];
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -135,24 +161,19 @@ export default function HomeScreen() {
       </View>
 
       <WeatherCard
-        tempC={28}
+        tempC={location?.tempNow ?? null}
         city={city}
-        advice="Clear skies — great for cotton and linen layers."
+        advice={
+          location?.styleHint ||
+          (location
+            ? 'Checking today’s weather for outfit advice.'
+            : 'Add your city to personalize outfits for local weather.')
+        }
       />
 
       {hasOutfits ? (
         <View style={styles.todayCard}>
-          {pinnedRemix && remixItems.length ? (
-            <FlatLay
-              items={remixItems}
-              title={todayLook?.title || "Today's Look"}
-              onPress={openToday}
-              accessibilityLabel="View today's look"
-              showBrandMark={false}
-              aspectRatio={0.92}
-              imageContentFit="cover"
-            />
-          ) : heroUri ? (
+          {heroUri ? (
             <TodayOutfitHero
               imageUri={heroUri}
               title={todayLook?.title || "Today's Outfit"}
@@ -169,11 +190,7 @@ export default function HomeScreen() {
             </Pressable>
           )}
           <Text style={styles.todayEyebrow}>TODAY&apos;S LOOK</Text>
-          <Text style={styles.todayBody}>
-            {pinnedRemix
-              ? 'Same remix you chose with Wear Today'
-              : 'One outfit from your wardrobe'}
-          </Text>
+          <Text style={styles.todayBody}>One complete outfit from your wardrobe</Text>
           <Pressable accessibilityRole="link" onPress={openToday}>
             <Text style={styles.todayCta}>View full look →</Text>
           </Pressable>
@@ -189,7 +206,7 @@ export default function HomeScreen() {
         <View style={styles.pendingCard}>
           <Text style={styles.pendingTitle}>Creating your looks…</Text>
           <Text style={styles.pendingBody}>
-            You can keep browsing. We&apos;ll notify you when your remix feed is ready.
+            You can keep browsing. We&apos;ll notify you when your looks are ready.
           </Text>
           <Pressable onPress={() => router.push('/upload/complete')}>
             <Text style={styles.pendingLink}>Check progress</Text>
@@ -200,7 +217,7 @@ export default function HomeScreen() {
       <Pressable
         accessibilityRole="button"
         onPress={() => router.push('/journal')}>
-        <ThirtyDayProgress daysCompleted={Math.min(journalDays || uploaded, 30)} />
+        <ThirtyDayProgress daysCompleted={Math.min(journalDays, 30)} />
       </Pressable>
     </ScrollView>
   );

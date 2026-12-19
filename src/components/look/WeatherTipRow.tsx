@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
 
 type WeatherTipRowProps = {
-  tempF: number;
+  tempF: number | null;
   condition: string;
   tip: string;
 };
@@ -15,7 +15,7 @@ export function WeatherTipRow({ tempF, condition, tip }: WeatherTipRowProps) {
       <View style={[styles.card, styles.weather]}>
         <Ionicons name="partly-sunny-outline" size={20} color={colors.gold} />
         <View style={styles.weatherCopy}>
-          <Text style={styles.temp}>{tempF}°F</Text>
+          <Text style={styles.temp}>{tempF == null ? '—' : `${tempF}°F`}</Text>
           <Text style={styles.condition}>{condition}</Text>
         </View>
       </View>

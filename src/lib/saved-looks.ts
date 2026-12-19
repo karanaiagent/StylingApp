@@ -1,5 +1,6 @@
 import type { CompareSuggestion } from '@/data/mock-daily-log';
 import type { DailyLook, WardrobeItem } from '@/data/mock-looks';
+import { REMIX_MATCH_VERSION } from '@/lib/constants';
 import type { RemixLook, RemixLookPiece, RemixOccasion } from '@/lib/remix-engine';
 
 export type SavedLookKind = 'remix' | 'today' | 'journal';
@@ -156,9 +157,10 @@ export function snapshotToRemixLook(snapshot: SavedLookSnapshot): RemixLook {
     shortItemsLine: snapshot.shortItemsLine,
     description: snapshot.description,
     occasion: snapshot.occasion,
+    coverUri: snapshot.pieces[0]?.imageUri || '',
     pieces: snapshot.pieces,
     sourceOutfitIds: snapshot.sourceOutfitIds,
-    matchVersion: 6,
+    matchVersion: REMIX_MATCH_VERSION,
   };
 }
 

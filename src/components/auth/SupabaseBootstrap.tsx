@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-import { hydrateUserDataFromRemote } from '@/lib/api/user-data';
+import { restoreSignedInUser } from '@/lib/api/user-data';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/stores/auth';
 
@@ -16,15 +16,13 @@ export function SupabaseBootstrap() {
       if (!cancelled) useAuthStore.getState().setHasHydrated(true);
     };
 
-    const hydrateCloud = async () => {
-      if (cancelled || !useAuthStore.getState().userId) return;
-      await hydrateUserDataFromRemote();
-    };
-
     if (!isSupabaseConfigured()) {
+      useAuthStore.setState({ cloudReady: true });
       finishHydration();
       return;
     }
+
+    useAuthStore.setState({ cloudReady: false });
 
     void (async () => {
       const { data, error } = await supabase.auth.getSession();
@@ -40,7 +38,8 @@ export function SupabaseBootstrap() {
             data.session ? 'signed in' : 'signed out',
           );
         }
-        if (data.session?.user) await hydrateCloud();
+        if (data.session?.user) await restoreSignedInUser();
+        else useAuthStore.setState({ cloudReady: true });
       }
       finishHydration();
     })();
@@ -55,7 +54,7 @@ export function SupabaseBootstrap() {
       if (session?.user) {
         useAuthStore.getState().applySupabaseUser(session.user);
         if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
-          void hydrateCloud();
+          void restoreSignedInUser();
         }
       }
     });

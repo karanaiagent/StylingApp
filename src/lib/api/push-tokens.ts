@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 
+import { canUsePushNotifications } from '@/lib/notifications-api';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 
 export type PushPlatform = 'ios' | 'android' | 'web';
@@ -21,13 +22,14 @@ function expoProjectId(): string | undefined {
 
 /** Read Expo push token when permission is already granted (best-effort). */
 export async function getDevicePushToken(): Promise<string | null> {
-  if (Platform.OS === 'web') return null;
+  if (Platform.OS === 'web' || !canUsePushNotifications()) return null;
   try {
-    const Notifications = await import('expo-notifications');
-    if (typeof Notifications.getPermissionsAsync !== 'function') return null;
+    const Notifications = await import('expo-notifications/build/getExpoPushTokenAsync');
+    const permissions = await import('expo-notifications/build/NotificationPermissions');
+    if (typeof permissions.getPermissionsAsync !== 'function') return null;
     if (typeof Notifications.getExpoPushTokenAsync !== 'function') return null;
 
-    const perms = await Notifications.getPermissionsAsync();
+    const perms = await permissions.getPermissionsAsync();
     if (!perms.granted) return null;
     const projectId = expoProjectId();
     const result = await Notifications.getExpoPushTokenAsync(

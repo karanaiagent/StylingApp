@@ -166,8 +166,9 @@ export default function ProfileTabScreen() {
               label="Log Out"
               onPress={() => {
                 setLogoutOpen(false);
-                logout();
-                router.replace('/(auth)/splash');
+                void logout().finally(() => {
+                  router.replace('/(auth)/splash');
+                });
               }}
             />
             <Button label="Cancel" variant="secondary" onPress={() => setLogoutOpen(false)} />

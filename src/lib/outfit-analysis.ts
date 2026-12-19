@@ -1,11 +1,11 @@
 /**
  * Wardrobe-build analysis.
  *
- * Each upload is split into body-zone crops (top / bottom / shoes…).
- * Labels stay honest ("Top", "Bottom") — not invented fashion names.
- * Images are distinct cropped files so remix tiles show different garments.
+ * Each first-build upload is one clothing item. The full photo is kept.
+ * Category, colour, and style come from the tag-outfit Edge Function.
  */
 
+import { tagClothingItem } from '@/lib/api/tag-item';
 import { cropAndSaveZone, zonesForOutfitIndex } from '@/lib/piece-crops';
 import { resolveOutfitRenderUri } from '@/lib/wardrobe-image-store';
 
@@ -47,8 +47,15 @@ export type PieceFocus =
   | 'bottom-right'
   | 'bottom-left';
 
-/** Bump when crop / analysis contract changes — forces re-analysis. */
-export const ANALYSIS_VERSION = 6;
+/** Bump when item-tag contract changes — forces re-analysis. */
+export const ANALYSIS_VERSION = 8;
+
+const FALLBACK_ITEM_LABEL =
+  /^(top|bottom|shoes|dress|outerwear|bag|jewellery|jewelry)\s*#\d+$/i;
+
+export function isFallbackItemLabel(label: string | undefined) {
+  return FALLBACK_ITEM_LABEL.test((label || '').trim());
+}
 
 export type AnalyzedPiece = {
   id: string;
@@ -61,8 +68,10 @@ export type AnalyzedPiece = {
   style: StyleFamily;
   focus: PieceFocus;
   occasions: OccasionAffinity;
-  /** Present when pieces were produced by the crop pipeline. */
+  /** Present when the item was tagged from the uploaded photo. */
   analysisVersion?: number;
+  colorName?: string;
+  pattern?: string;
 };
 
 export type AnalyzedOutfit = {
@@ -76,18 +85,6 @@ export type AnalyzedOutfit = {
   style: StyleFamily;
   analysisVersion?: number;
 };
-
-const COLORS: ColorFamily[] = [
-  'camel',
-  'ivory',
-  'taupe',
-  'cream',
-  'black',
-  'navy',
-  'charcoal',
-  'gold',
-  'red',
-];
 
 /** Compatible colour families — used as a soft preference in remix. */
 export const NEUTRAL_MATCH: Record<ColorFamily, ColorFamily[]> = {
@@ -154,19 +151,18 @@ export const OCCASION_CATEGORY_FIT: Record<
   },
 };
 
-function hashSeed(input: string) {
-  let h = 0;
-  for (let i = 0; i < input.length; i += 1) h = (h * 31 + input.charCodeAt(i)) >>> 0;
-  return h;
-}
-
-function pickColor(seed: number, salt = 0): ColorFamily {
-  return COLORS[(seed + salt) % COLORS.length]!;
-}
-
 /** Neutral affinity — pieces can appear in any occasion filter. */
 function openOccasions(): OccasionAffinity {
   return { Casual: 0.9, Work: 0.85, Date: 0.8, Weekend: 0.9 };
+}
+
+export class ItemTagError extends Error {
+  retake: boolean;
+  constructor(message: string, retake = false) {
+    super(message);
+    this.name = 'ItemTagError';
+    this.retake = retake;
+  }
 }
 
 export function colorsMatch(a: ColorFamily, b: ColorFamily) {
@@ -201,33 +197,81 @@ export function hasCropAnalysis(
   pieces: AnalyzedPiece[] | undefined,
 ): pieces is AnalyzedPiece[] {
   return Boolean(
-    pieces?.length &&
+    pieces?.length === 1 &&
       pieces.every(
         (piece) =>
-          piece.analysisVersion === ANALYSIS_VERSION &&
-          Boolean(piece.imageUri) &&
-          piece.imageUri !== piece.outfitId,
+          piece.analysisVersion === ANALYSIS_VERSION && Boolean(piece.imageUri),
       ),
   );
 }
 
+function occasionForStyle(style: StyleFamily): keyof OccasionAffinity {
+  if (style === 'formal') return 'Work';
+  if (style === 'evening') return 'Date';
+  if (style === 'casual') return 'Weekend';
+  return 'Casual';
+}
+
 /**
- * Build closet pieces from one user upload by cropping body zones.
- * Each piece gets its own saved image file.
+ * Tag one uploaded clothing photo. The piece image is the original item photo.
+ * imagePath must already be stored under the signed-in user's outfits folder.
  */
 export async function analyzeOutfitPhotoAsync(
   outfitId: string,
   uri: string,
+  _outfitIndex: number,
+  imagePath?: string,
+): Promise<Pick<AnalyzedOutfit, 'pieces' | 'dominantColors' | 'primaryOccasion' | 'style' | 'analysisVersion'>> {
+  if (!imagePath) {
+    throw new ItemTagError('Could not upload this clothing item for tagging.');
+  }
+
+  const tagged = await tagClothingItem(imagePath);
+  if (!tagged.ok) {
+    if ('retake' in tagged && tagged.retake) {
+      throw new ItemTagError(tagged.reason, true);
+    }
+    throw new ItemTagError(
+      'error' in tagged ? tagged.error : 'Could not identify this clothing item',
+    );
+  }
+
+  const renderUri = resolveOutfitRenderUri(outfitId, uri) || uri;
+  const style = tagged.tag.style;
+  const piece: AnalyzedPiece = {
+    id: `${outfitId}-item`,
+    outfitId,
+    imageUri: renderUri,
+    category: tagged.tag.category,
+    label: tagged.tag.label,
+    color: tagged.tag.color,
+    colorName: tagged.tag.colorName,
+    pattern: tagged.tag.pattern,
+    style,
+    focus: 'center',
+    occasions: openOccasions(),
+    analysisVersion: ANALYSIS_VERSION,
+  };
+
+  return {
+    pieces: [piece],
+    dominantColors: [tagged.tag.color],
+    primaryOccasion: occasionForStyle(style),
+    style,
+    analysisVersion: ANALYSIS_VERSION,
+  };
+}
+
+/**
+ * Daily journal photos are full outfits, not single closet items.
+ * Keep the previous zone-crop matcher for that separate calendar flow.
+ */
+export async function analyzeJournalOutfitPhotoAsync(
+  outfitId: string,
+  uri: string,
   outfitIndex: number,
 ): Promise<Pick<AnalyzedOutfit, 'pieces' | 'dominantColors' | 'primaryOccasion' | 'style' | 'analysisVersion'>> {
-  const seed = hashSeed(`${outfitId}:${outfitIndex}`);
-  const dominant = pickColor(seed, 1);
-  const secondary = pickColor(seed, 5);
   const zones = zonesForOutfitIndex(outfitIndex);
-  const style: StyleFamily = outfitIndex % 4 === 0 ? 'formal' : outfitIndex % 4 === 1 ? 'casual' : 'smart';
-  const primaryOccasion: keyof OccasionAffinity =
-    style === 'formal' ? 'Work' : style === 'casual' ? 'Weekend' : 'Casual';
-
   const pieces: AnalyzedPiece[] = [];
   for (let i = 0; i < zones.length; i += 1) {
     const zone = zones[i]!;
@@ -240,8 +284,8 @@ export async function analyzeOutfitPhotoAsync(
       imageUri: renderUri,
       category: zone.category,
       label: `${zone.label} #${outfitIndex + 1}`,
-      color: i === 0 ? dominant : i === 1 ? secondary : dominant,
-      style,
+      color: 'taupe',
+      style: 'smart',
       focus: zone.focus,
       occasions: openOccasions(),
       analysisVersion: ANALYSIS_VERSION,
@@ -250,46 +294,26 @@ export async function analyzeOutfitPhotoAsync(
 
   return {
     pieces,
-    dominantColors: [dominant, secondary],
-    primaryOccasion,
-    style,
+    dominantColors: ['taupe'],
+    primaryOccasion: 'Casual',
+    style: 'smart',
     analysisVersion: ANALYSIS_VERSION,
   };
 }
 
 /**
- * Sync fallback used only when crops cannot run (should be rare).
- * Prefer `analyzeOutfitPhotoAsync` everywhere in the upload/remix path.
+ * Sync path cannot tag a photo. Callers must use analyzeOutfitPhotoAsync.
  */
 export function analyzeOutfitPhoto(
-  outfitId: string,
-  uri: string,
-  outfitIndex: number,
+  _outfitId: string,
+  _uri: string,
+  _outfitIndex: number,
 ): Pick<AnalyzedOutfit, 'pieces' | 'dominantColors' | 'primaryOccasion' | 'style' | 'analysisVersion'> {
-  const seed = hashSeed(`${outfitId}:${outfitIndex}`);
-  const dominant = pickColor(seed, 1);
-  const secondary = pickColor(seed, 5);
-  const zones = zonesForOutfitIndex(outfitIndex);
-  const style: StyleFamily = 'smart';
-
-  const pieces: AnalyzedPiece[] = zones.map((zone, i) => ({
-    id: `${outfitId}-${zone.category}-${i}`,
-    outfitId,
-    imageUri: uri,
-    category: zone.category,
-    label: `${zone.label} #${outfitIndex + 1}`,
-    color: i === 0 ? dominant : secondary,
-    style,
-    focus: zone.focus,
-    occasions: openOccasions(),
-    analysisVersion: ANALYSIS_VERSION,
-  }));
-
   return {
-    pieces,
-    dominantColors: [dominant, secondary],
+    pieces: [],
+    dominantColors: [],
     primaryOccasion: 'Casual',
-    style,
+    style: 'smart',
     analysisVersion: ANALYSIS_VERSION,
   };
 }

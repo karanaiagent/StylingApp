@@ -17,7 +17,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Button } from '@/components/ui/Button';
 import { ProfileHeader } from '@/components/profile/ProfileHeader';
 import { CITY_SUGGESTIONS, searchCities } from '@/data/cities';
-import { mockWeatherForCity } from '@/data/mock-style-profile';
+import { fetchWeatherForCoords } from '@/lib/weather';
 import { useAuthStore } from '@/stores/auth';
 import { useOnboardingStore } from '@/stores/onboarding';
 import { colors, fonts, radii, spacing, typography } from '@/theme/tokens';
@@ -87,15 +87,17 @@ export default function EditProfileScreen() {
     setPendingAvatar(null);
     if (city && city !== location?.city) {
       const match = CITY_SUGGESTIONS.find((c) => c.name === city);
-      const weather = mockWeatherForCity(city);
+      const lat = match?.lat ?? location?.lat ?? 0;
+      const lng = match?.lng ?? location?.lng ?? 0;
+      const weather = await fetchWeatherForCoords(lat, lng);
       setLocation({
         city,
-        lat: match?.lat ?? location?.lat ?? 0,
-        lng: match?.lng ?? location?.lng ?? 0,
-        climateLabel: weather.climateLabel,
-        styleHint: weather.styleHint,
-        minToday: weather.minToday,
-        maxToday: weather.maxToday,
+        lat,
+        lng,
+        ...(weather ?? {
+          climateLabel: 'Weather unavailable',
+          styleHint: 'Outfit advice will refresh when weather is available.',
+        }),
       });
     }
     if (emailChanged) {

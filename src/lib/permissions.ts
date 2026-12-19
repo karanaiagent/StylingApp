@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, Linking, Platform } from 'react-native';
-import * as Application from 'expo-application';
 import Constants from 'expo-constants';
 import * as IntentLauncher from 'expo-intent-launcher';
 import * as ExpoLinking from 'expo-linking';
@@ -8,6 +7,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { router, type Href } from 'expo-router';
 
 import { showAlert } from '@/lib/alert';
+import { loadLocalNotifications } from '@/lib/notifications-api';
 
 export type PermissionType = 'camera' | 'photos' | 'notifications';
 export type PermissionStatus = 'granted' | 'undetermined' | 'denied' | 'limited';
@@ -15,13 +15,9 @@ export type PermissionStatus = 'granted' | 'undetermined' | 'denied' | 'limited'
 const FLAG_ACTIVITY_NEW_TASK = 268435456;
 
 /** Expo Go hosts the experience — open that package's settings, not a missing app id. */
-function androidSettingsPackage() {
+async function androidSettingsPackage() {
   if (Constants.appOwnership === 'expo') return 'host.exp.exponent';
-  return (
-    Application.applicationId ||
-    Constants.expoConfig?.android?.package ||
-    'host.exp.exponent'
-  );
+  return Constants.expoConfig?.android?.package || 'host.exp.exponent';
 }
 
 async function tryOpen(label: string, action: () => Promise<unknown>): Promise<boolean> {
@@ -37,14 +33,7 @@ async function tryOpen(label: string, action: () => Promise<unknown>): Promise<b
 }
 
 async function getNotificationsModule() {
-  try {
-    const mod = await import('expo-notifications');
-    if (typeof mod?.getPermissionsAsync !== 'function') return null;
-    if (typeof mod?.requestPermissionsAsync !== 'function') return null;
-    return mod;
-  } catch {
-    return null;
-  }
+  return loadLocalNotifications();
 }
 
 export async function getPermissionStatus(type: PermissionType): Promise<PermissionStatus> {
@@ -66,7 +55,7 @@ export async function getPermissionStatus(type: PermissionType): Promise<Permiss
   const Notifications = await getNotificationsModule();
   if (!Notifications) return Platform.OS === 'web' ? 'granted' : 'undetermined';
   const current = await Notifications.getPermissionsAsync();
-  if (current.granted || current.ios?.status === Notifications.IosAuthorizationStatus?.AUTHORIZED) {
+  if (current.granted || current.ios?.status === Notifications.IosAuthorizationStatus.AUTHORIZED) {
     return 'granted';
   }
   if (current.status === 'undetermined') return 'undetermined';
@@ -133,7 +122,7 @@ export async function openSettings(): Promise<void> {
   }
 
   if (Platform.OS === 'android') {
-    const pkg = androidSettingsPackage();
+    const pkg = await androidSettingsPackage();
 
     // 1) App notification settings (best for the 7 AM reminder flow)
     if (
